@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import {
   Archive,
   BookmarkCheck,
@@ -20,6 +20,8 @@ import { MarkdownView } from "./MarkdownView";
 import { HistoryPopover } from "./HistoryPopover";
 import { ArchivePopover } from "./ArchivePopover";
 import { ToastBar } from "./ToastBar";
+import { useSplitScroll } from "../lib/useSplitScroll";
+import { useSplitSelection } from "../lib/useSplitSelection";
 
 interface ExpandedWorkbenchProps {
   content: string;
@@ -102,13 +104,14 @@ export function ExpandedWorkbench({
   onUndo,
   onStartDrag,
 }: ExpandedWorkbenchProps) {
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const { textareaRef, previewRef, scrollFollower } = useSplitScroll(layout, content);
+  useSplitSelection(layout, content, textareaRef, previewRef, scrollFollower);
 
   useEffect(() => {
     if (layout !== "preview") {
-      textareaRef.current?.focus();
+      textareaRef.current?.focus({ preventScroll: true });
     }
-  }, [layout]);
+  }, [layout, textareaRef]);
 
   const handleHeaderMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -307,7 +310,7 @@ export function ExpandedWorkbench({
             <div
               className={`${
                 layout === "split" ? "w-1/2" : "w-full max-w-[700px] mx-auto"
-              } h-full flex flex-col`}
+              } relative h-full flex flex-col`}
               style={
                 layout === "split"
                   ? { borderRight: "1px solid var(--border-hairline)" }
@@ -329,11 +332,13 @@ export function ExpandedWorkbench({
 
           {layout !== "edit" && (
             <div
+              ref={previewRef}
               className={`${
                 layout === "split" ? "w-1/2" : "w-full max-w-[700px] mx-auto"
-              } h-full overflow-y-auto fn-scroll px-7 py-6`}
+              } relative h-full overflow-y-auto fn-scroll px-7 py-6`}
             >
               <MarkdownView
+                trackSourcePositions={layout === "split"}
                 content={content}
                 autoPaste={autoPaste}
                 onToggleTask={onToggleTask}

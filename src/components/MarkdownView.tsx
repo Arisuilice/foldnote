@@ -1,5 +1,33 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { Element, Root } from "hast";
+
+function markSourcePositions() {
+  function markChildren(parent: Root | Element) {
+    for (const [index, child] of parent.children.entries()) {
+      if (child.type === "text" || child.type === "raw") {
+        // Fenced code gets its source position from the enclosing code element.
+        const position = child.position ?? (parent.type === "element" && parent.tagName === "code" ? parent.position : undefined);
+        if (position && child.value) {
+          parent.children[index] = {
+            type: "element",
+            tagName: "span",
+            properties: { dataMdStart: position.start.offset, dataMdEnd: position.end.offset },
+            children: [{ type: "text", value: child.value }],
+          };
+        }
+        continue;
+      }
+      if (child.type !== "element") continue;
+      const isBlock = parent.type === "root" || ["li", "tr", "p", "pre"].includes(child.tagName);
+      if (isBlock && child.position) {
+        child.properties.dataSourceLine = child.position.start.line;
+      }
+      markChildren(child);
+    }
+  }
+  return markChildren;
+}
 
 interface MarkdownViewProps {
   content: string;
@@ -7,6 +35,7 @@ interface MarkdownViewProps {
   onToggleTask: (taskIndex: number) => void;
   onDoubleClick?: () => void;
   className?: string;
+  trackSourcePositions?: boolean;
 }
 
 export function MarkdownView({
@@ -15,6 +44,7 @@ export function MarkdownView({
   onToggleTask,
   onDoubleClick,
   className = "",
+  trackSourcePositions = false,
 }: MarkdownViewProps) {
   if (!content.trim()) {
     return (
@@ -50,6 +80,7 @@ export function MarkdownView({
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        rehypePlugins={trackSourcePositions ? [markSourcePositions] : undefined}
         components={{
           input(props) {
             if (props.type === "checkbox") {
@@ -109,7 +140,7 @@ export function MarkdownView({
           },
         }}
       >
-        {content}
+        {trackSourcePositions ? content.replace(/\r\n?/g, "\n") : content}
       </ReactMarkdown>
     </div>
   );

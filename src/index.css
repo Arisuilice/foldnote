@@ -66,6 +66,41 @@ body,
   font-family: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
 }
 
+.fn-selection-mirror {
+  position: absolute;
+  inset: 0 auto auto 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+
+::highlight(foldnote-selection) {
+  color: HighlightText;
+  background-color: Highlight;
+}
+
+.fn-selection-layer {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  user-select: none;
+  pointer-events: none;
+}
+
+.fn-linked-caret, .fn-linked-selection {
+  position: absolute;
+  background: var(--text-primary);
+}
+
+.fn-linked-selection {
+  background: Highlight;
+  opacity: 0.45;
+}
+
 /* Ultra-minimalist hairline scrollbar */
 .fn-scroll::-webkit-scrollbar {
   width: 4px;
