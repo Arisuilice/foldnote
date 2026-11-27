@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
+  Archive,
+  BookmarkCheck,
   Check,
   ClipboardPaste,
   Eye,
@@ -11,9 +13,10 @@ import {
   Pin,
   Sun,
 } from "lucide-react";
-import type { HistoryItem, ThemeMode } from "../types";
+import type { ArchiveItem, HistoryItem, ThemeMode } from "../types";
 import { MarkdownView } from "./MarkdownView";
 import { HistoryPopover } from "./HistoryPopover";
+import { ArchivePopover } from "./ArchivePopover";
 import { ToastBar } from "./ToastBar";
 
 interface CompactCardProps {
@@ -23,9 +26,12 @@ interface CompactCardProps {
   theme: ThemeMode;
   subMode: "preview" | "edit";
   history: HistoryItem[];
+  archives: ArchiveItem[];
   showHistory: boolean;
+  showArchive: boolean;
+  isCurrentArchived: boolean;
   flashCapture: boolean;
-  feedbackAction: "copy" | "cut" | null;
+  feedbackAction: "copy" | "cut" | "archive" | null;
   toast: { message: string; undoable?: boolean } | null;
   onChangeContent: (value: string) => void;
   onToggleTask: (taskIndex: number) => void;
@@ -37,12 +43,19 @@ interface CompactCardProps {
   onToggleAlwaysOnTop: () => void;
   onExpand: () => void;
   onCollapse: () => void;
+  onArchiveCurrent: () => void;
+  onArchiveText: (content: string) => void;
   onCopy: () => void;
   onCut: () => void;
   onToggleHistory: () => void;
   onSelectHistory: (id: string) => void;
   onClearHistory: () => void;
   onCloseHistory: () => void;
+  onToggleArchive: () => void;
+  onSelectArchive: (id: string) => void;
+  onCopyArchive: (id: string) => void;
+  onDeleteArchive: (id: string) => void;
+  onCloseArchive: () => void;
   onUndo: () => void;
   onStartDrag: () => void;
 }
@@ -54,7 +67,10 @@ export function CompactCard({
   theme,
   subMode,
   history,
+  archives,
   showHistory,
+  showArchive,
+  isCurrentArchived,
   flashCapture,
   feedbackAction,
   toast,
@@ -68,12 +84,19 @@ export function CompactCard({
   onToggleAlwaysOnTop,
   onExpand,
   onCollapse,
+  onArchiveCurrent,
+  onArchiveText,
   onCopy,
   onCut,
   onToggleHistory,
   onSelectHistory,
   onClearHistory,
   onCloseHistory,
+  onToggleArchive,
+  onSelectArchive,
+  onCopyArchive,
+  onDeleteArchive,
+  onCloseArchive,
   onUndo,
   onStartDrag,
 }: CompactCardProps) {
@@ -111,6 +134,7 @@ export function CompactCard({
       className="w-full h-full p-[8px] box-border"
       onClick={() => {
         if (showHistory) onCloseHistory();
+        if (showArchive) onCloseArchive();
       }}
     >
       <div
@@ -289,17 +313,31 @@ export function CompactCard({
           <HistoryPopover
             items={history}
             onSelect={onSelectHistory}
+            onArchive={onArchiveText}
             onClear={onClearHistory}
             onClose={onCloseHistory}
           />
         )}
 
+        {/* Archive Popover */}
+        {showArchive && (
+          <ArchivePopover
+            items={archives}
+            canArchiveCurrent={Boolean(content.trim())}
+            onArchiveCurrent={onArchiveCurrent}
+            onSelect={onSelectArchive}
+            onCopy={onCopyArchive}
+            onDelete={onDeleteArchive}
+            onClose={onCloseArchive}
+          />
+        )}
+
         {/* Minimal 42px Bottom Action Dock */}
         <div
-          className="h-[42px] px-3.5 flex items-center justify-between shrink-0"
+          className="h-[42px] px-3 flex items-center justify-between gap-2 shrink-0"
           style={{ borderTop: "1px solid var(--border-hairline)" }}
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={(e) => {
@@ -307,7 +345,7 @@ export function CompactCard({
                 onToggleHistory();
               }}
               title="历史快照"
-              className="w-[24px] h-[24px] rounded-[6px] inline-flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+              className="w-[24px] h-[24px] rounded-[6px] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
               style={{
                 color: showHistory
                   ? "var(--text-primary)"
@@ -317,26 +355,78 @@ export function CompactCard({
               <History size={14} strokeWidth={1.6} />
             </button>
 
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleArchive();
+              }}
+              title={`归档箱 (${archives.length})`}
+              className="relative w-[24px] h-[24px] rounded-[6px] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+              style={{
+                color: showArchive
+                  ? "var(--text-primary)"
+                  : "var(--text-muted)",
+              }}
+            >
+              <Archive size={13.5} strokeWidth={1.6} />
+              {archives.length > 0 && (
+                <span
+                  className="absolute top-[3px] right-[3px] w-[4.5px] h-[4.5px] rounded-full"
+                  style={{ backgroundColor: "var(--text-secondary)" }}
+                />
+              )}
+            </button>
+
             <span
-              className="h-[12px] w-[1px]"
+              className="h-[12px] w-[1px] mx-0.5 shrink-0"
               style={{ backgroundColor: "var(--border-hairline)" }}
             />
 
             <span
-              className="fn-mono text-[11.5px] tabular-nums"
+              className="fn-mono text-[11px] tabular-nums truncate"
               style={{ color: "var(--text-muted)" }}
             >
               {content.length} chars
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onArchiveCurrent}
+              disabled={!content.trim()}
+              title="归档当前内容 (Ctrl+S)"
+              className="h-[28px] px-2.5 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:bg-[var(--bg-hover)]"
+              style={{
+                color:
+                  feedbackAction === "archive" || isCurrentArchived
+                    ? "var(--text-primary)"
+                    : "var(--text-secondary)",
+                border: "1px solid var(--border-hairline)",
+              }}
+            >
+              {feedbackAction === "archive" ? (
+                <>
+                  <Check size={11.5} strokeWidth={2} />
+                  <span>Saved</span>
+                </>
+              ) : isCurrentArchived ? (
+                <>
+                  <BookmarkCheck size={12} strokeWidth={1.7} />
+                  <span>Archive</span>
+                </>
+              ) : (
+                <span>Archive</span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={onCut}
               disabled={!content}
               title="一键剪切并清空 (Ctrl+Shift+X)"
-              className="h-[28px] px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:bg-[var(--bg-hover)]"
+              className="h-[28px] px-2.5 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:bg-[var(--bg-hover)]"
               style={{
                 color: "var(--text-primary)",
                 border: "1px solid var(--border-strong)",
@@ -357,7 +447,7 @@ export function CompactCard({
               onClick={onCopy}
               disabled={!content}
               title="一键复制 (Ctrl+Shift+C)"
-              className="h-[28px] px-3.5 rounded-full text-[12px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:opacity-90"
+              className="h-[28px] px-3 rounded-full text-[11.5px] font-medium inline-flex items-center gap-1 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:opacity-90"
               style={{
                 backgroundColor: "var(--btn-primary-bg)",
                 color: "var(--btn-primary-text)",

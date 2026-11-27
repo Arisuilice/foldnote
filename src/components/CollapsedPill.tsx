@@ -7,6 +7,7 @@ interface CollapsedPillProps {
   autoPaste: boolean;
   flashCapture: boolean;
   onExpand: () => void;
+  onToggleAutoPaste: () => void;
   onStartDrag: () => void;
 }
 
@@ -15,6 +16,7 @@ export function CollapsedPill({
   autoPaste,
   flashCapture,
   onExpand,
+  onToggleAutoPaste,
   onStartDrag,
 }: CollapsedPillProps) {
   const pointerOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -67,7 +69,7 @@ export function CollapsedPill({
           }
         }}
         title="单击展开 · 拖动移动位置"
-        className={`w-full h-full rounded-full px-3.5 flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
+        className={`w-full h-full rounded-full px-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
           flashCapture ? "fn-flash" : ""
         }`}
         style={{
@@ -77,28 +79,50 @@ export function CollapsedPill({
           backdropFilter: "blur(20px)",
         }}
       >
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <span
-            className="relative flex h-[7px] w-[7px] shrink-0"
-            title={autoPaste ? "自动粘贴开启" : "手动粘贴模式"}
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleAutoPaste();
+            }}
+            title={
+              autoPaste
+                ? "自动粘贴已开启（点击切换为手动）"
+                : "手动模式（点击开启自动粘贴）"
+            }
+            className="h-[24px] px-1.5 rounded-full inline-flex items-center gap-1.5 shrink-0 text-[11px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+            style={{
+              color: autoPaste ? "var(--text-primary)" : "var(--text-muted)",
+            }}
           >
-            {autoPaste && (
+            <span className="relative flex h-[7px] w-[7px] shrink-0">
+              {autoPaste && (
+                <span
+                  className="fn-live-ring absolute inline-flex h-full w-full rounded-full"
+                  style={{ backgroundColor: "var(--live-dot)" }}
+                />
+              )}
               <span
-                className="fn-live-ring absolute inline-flex h-full w-full rounded-full"
-                style={{ backgroundColor: "var(--live-dot)" }}
+                className="relative inline-flex rounded-full h-[7px] w-[7px]"
+                style={{
+                  backgroundColor: autoPaste
+                    ? "var(--live-dot)"
+                    : "var(--idle-dot)",
+                }}
               />
-            )}
-            <span
-              className="relative inline-flex rounded-full h-[7px] w-[7px]"
-              style={{
-                backgroundColor: autoPaste
-                  ? "var(--live-dot)"
-                  : "var(--idle-dot)",
-              }}
-            />
-          </span>
+            </span>
+            <span>{autoPaste ? "Auto" : "Manual"}</span>
+          </button>
+
           <span
-            className="text-[12.5px] font-medium truncate tracking-[-0.01em]"
+            className="h-[12px] w-[1px] shrink-0"
+            style={{ backgroundColor: "var(--border-hairline)" }}
+          />
+
+          <span
+            className="text-[12px] font-medium truncate tracking-[-0.01em]"
             style={{ color: "var(--text-primary)" }}
           >
             {summary}

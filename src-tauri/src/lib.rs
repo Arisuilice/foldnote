@@ -5,8 +5,8 @@ mod state;
 mod tray;
 mod window;
 
-use std::sync::Mutex;
-use tauri::{Manager, RunEvent};
+use std::sync::{Arc, Mutex};
+use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 fn install_shortcut(app: &tauri::AppHandle) {
@@ -44,7 +44,14 @@ pub fn run() {
                 false,
             )?;
             let auto = store.snapshot.auto_paste;
+            app.manage(Arc::new(commands::WindowInteraction::default()));
             app.manage(Mutex::new(commands::Session::new(store, placement)));
+            let focus_handle = handle.clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::Focused(focused) = event {
+                    commands::handle_focus_change(&focus_handle, *focused);
+                }
+            });
             tray::install(handle, auto)?;
             app.manage(clipboard::Listener::start(window, auto)?);
             install_shortcut(handle);
@@ -62,6 +69,10 @@ pub fn run() {
             commands::cut_to_clipboard,
             commands::restore_history_item,
             commands::clear_history,
+            commands::archive_note,
+            commands::restore_archive_item,
+            commands::delete_archive_item,
+            commands::copy_archive_item,
             commands::start_window_drag,
         ])
         .build(tauri::generate_context!())

@@ -11,6 +11,13 @@ export interface HistoryItem {
   source: HistorySource;
 }
 
+export interface ArchiveItem {
+  id: string;
+  content: string;
+  preview: string;
+  createdAt: number;
+}
+
 export interface AppStateSnapshot {
   content: string;
   mode: WindowMode;
@@ -18,6 +25,7 @@ export interface AppStateSnapshot {
   alwaysOnTop: boolean;
   theme: ThemeMode;
   history: HistoryItem[];
+  archives: ArchiveItem[];
 }
 
 export interface ClipboardCapturedEvent {

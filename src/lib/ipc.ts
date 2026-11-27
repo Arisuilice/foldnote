@@ -42,6 +42,7 @@ let mockState: AppStateSnapshot = {
       source: "auto",
     },
   ],
+  archives: [],
 };
 
 function pushMockHistory(content: string, source: HistoryItem["source"]) {
@@ -155,6 +156,58 @@ export async function clearHistory(): Promise<AppStateSnapshot> {
     return structuredClone(mockState);
   }
   return invoke<AppStateSnapshot>("clear_history");
+}
+
+export async function archiveNote(content: string): Promise<AppStateSnapshot> {
+  if (!isTauriRuntime()) {
+    if (!content.trim()) throw new Error("Cannot archive empty content");
+    const existing = mockState.archives.find((a) => a.content === content);
+    const id =
+      existing?.id ??
+      `archive-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    mockState.archives = [
+      {
+        id,
+        content,
+        preview: getPreviewLine(content),
+        createdAt: Date.now(),
+      },
+      ...mockState.archives.filter((a) => a.id !== id),
+    ].slice(0, 500);
+    return structuredClone(mockState);
+  }
+  return invoke<AppStateSnapshot>("archive_note", { content });
+}
+
+export async function restoreArchiveItem(id: string): Promise<AppStateSnapshot> {
+  if (!isTauriRuntime()) {
+    const found = mockState.archives.find((a) => a.id === id);
+    if (!found) throw new Error("Archive item not found");
+    if (mockState.content.trim() && mockState.content !== found.content) {
+      pushMockHistory(mockState.content, "edit");
+    }
+    mockState.content = found.content;
+    return structuredClone(mockState);
+  }
+  return invoke<AppStateSnapshot>("restore_archive_item", { id });
+}
+
+export async function deleteArchiveItem(id: string): Promise<AppStateSnapshot> {
+  if (!isTauriRuntime()) {
+    mockState.archives = mockState.archives.filter((a) => a.id !== id);
+    return structuredClone(mockState);
+  }
+  return invoke<AppStateSnapshot>("delete_archive_item", { id });
+}
+
+export async function copyArchiveItem(id: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    const found = mockState.archives.find((a) => a.id === id);
+    if (!found) throw new Error("Archive item not found");
+    await navigator.clipboard?.writeText(found.content).catch(() => {});
+    return;
+  }
+  await invoke<void>("copy_archive_item", { id });
 }
 
 export async function startWindowDrag(): Promise<void> {

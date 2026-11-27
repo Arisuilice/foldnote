@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
+  Archive,
+  BookmarkCheck,
   Check,
   ClipboardPaste,
   History,
@@ -8,9 +10,15 @@ import {
   Moon,
   Sun,
 } from "lucide-react";
-import type { ExpandedLayout, HistoryItem, ThemeMode } from "../types";
+import type {
+  ArchiveItem,
+  ExpandedLayout,
+  HistoryItem,
+  ThemeMode,
+} from "../types";
 import { MarkdownView } from "./MarkdownView";
 import { HistoryPopover } from "./HistoryPopover";
+import { ArchivePopover } from "./ArchivePopover";
 import { ToastBar } from "./ToastBar";
 
 interface ExpandedWorkbenchProps {
@@ -19,9 +27,12 @@ interface ExpandedWorkbenchProps {
   theme: ThemeMode;
   layout: ExpandedLayout;
   history: HistoryItem[];
+  archives: ArchiveItem[];
   showHistory: boolean;
+  showArchive: boolean;
+  isCurrentArchived: boolean;
   flashCapture: boolean;
-  feedbackAction: "copy" | "cut" | null;
+  feedbackAction: "copy" | "cut" | "archive" | null;
   toast: { message: string; undoable?: boolean } | null;
   onChangeContent: (value: string) => void;
   onToggleTask: (taskIndex: number) => void;
@@ -31,12 +42,19 @@ interface ExpandedWorkbenchProps {
   onToggleTheme: () => void;
   onShrinkToCompact: () => void;
   onCollapse: () => void;
+  onArchiveCurrent: () => void;
+  onArchiveText: (content: string) => void;
   onCopy: () => void;
   onCut: () => void;
   onToggleHistory: () => void;
   onSelectHistory: (id: string) => void;
   onClearHistory: () => void;
   onCloseHistory: () => void;
+  onToggleArchive: () => void;
+  onSelectArchive: (id: string) => void;
+  onCopyArchive: (id: string) => void;
+  onDeleteArchive: (id: string) => void;
+  onCloseArchive: () => void;
   onUndo: () => void;
   onStartDrag: () => void;
 }
@@ -53,7 +71,10 @@ export function ExpandedWorkbench({
   theme,
   layout,
   history,
+  archives,
   showHistory,
+  showArchive,
+  isCurrentArchived,
   flashCapture,
   feedbackAction,
   toast,
@@ -65,12 +86,19 @@ export function ExpandedWorkbench({
   onToggleTheme,
   onShrinkToCompact,
   onCollapse,
+  onArchiveCurrent,
+  onArchiveText,
   onCopy,
   onCut,
   onToggleHistory,
   onSelectHistory,
   onClearHistory,
   onCloseHistory,
+  onToggleArchive,
+  onSelectArchive,
+  onCopyArchive,
+  onDeleteArchive,
+  onCloseArchive,
   onUndo,
   onStartDrag,
 }: ExpandedWorkbenchProps) {
@@ -139,6 +167,7 @@ export function ExpandedWorkbench({
       className="w-full h-full p-[8px] box-border"
       onClick={() => {
         if (showHistory) onCloseHistory();
+        if (showArchive) onCloseArchive();
       }}
     >
       <div
@@ -318,8 +347,22 @@ export function ExpandedWorkbench({
           <HistoryPopover
             items={history}
             onSelect={onSelectHistory}
+            onArchive={onArchiveText}
             onClear={onClearHistory}
             onClose={onCloseHistory}
+          />
+        )}
+
+        {/* Archive Popover */}
+        {showArchive && (
+          <ArchivePopover
+            items={archives}
+            canArchiveCurrent={Boolean(content.trim())}
+            onArchiveCurrent={onArchiveCurrent}
+            onSelect={onSelectArchive}
+            onCopy={onCopyArchive}
+            onDelete={onDeleteArchive}
+            onClose={onCloseArchive}
           />
         )}
 
@@ -328,7 +371,7 @@ export function ExpandedWorkbench({
           className="h-[46px] px-4 flex items-center justify-between shrink-0"
           style={{ borderTop: "1px solid var(--border-hairline)" }}
         >
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={(e) => {
@@ -346,8 +389,30 @@ export function ExpandedWorkbench({
               <History size={15} strokeWidth={1.6} />
             </button>
 
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleArchive();
+              }}
+              title={`归档箱 (${archives.length})`}
+              className="h-[26px] px-2 rounded-[6px] inline-flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+              style={{
+                color: showArchive
+                  ? "var(--text-primary)"
+                  : "var(--text-muted)",
+              }}
+            >
+              <Archive size={14.5} strokeWidth={1.6} />
+              {archives.length > 0 && (
+                <span className="fn-mono text-[11px] tabular-nums">
+                  {archives.length}
+                </span>
+              )}
+            </button>
+
             <span
-              className="h-[14px] w-[1px]"
+              className="h-[14px] w-[1px] mx-1"
               style={{ backgroundColor: "var(--border-hairline)" }}
             />
 
@@ -367,6 +432,35 @@ export function ExpandedWorkbench({
               style={{ color: "var(--text-muted)" }}
             >
               Back
+            </button>
+
+            <button
+              type="button"
+              onClick={onArchiveCurrent}
+              disabled={!content.trim()}
+              title="归档当前内容 (Ctrl+S)"
+              className="h-[30px] px-3.5 rounded-full text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:bg-[var(--bg-hover)]"
+              style={{
+                color:
+                  feedbackAction === "archive" || isCurrentArchived
+                    ? "var(--text-primary)"
+                    : "var(--text-secondary)",
+                border: "1px solid var(--border-hairline)",
+              }}
+            >
+              {feedbackAction === "archive" ? (
+                <>
+                  <Check size={12.5} strokeWidth={2} />
+                  <span>Archived</span>
+                </>
+              ) : isCurrentArchived ? (
+                <>
+                  <BookmarkCheck size={13} strokeWidth={1.7} />
+                  <span>Archive</span>
+                </>
+              ) : (
+                <span>Archive</span>
+              )}
             </button>
 
             <button

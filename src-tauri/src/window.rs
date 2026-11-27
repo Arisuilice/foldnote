@@ -1,6 +1,18 @@
 use crate::state::WindowMode;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
+const COLLAPSED_SIZE: (u32, u32) = (248, 54);
+const COMPACT_SIZE: (u32, u32) = (384, 496);
+const EXPANDED_SIZE: (u32, u32) = (896, 616);
+const EDGE_MARGIN_LOGICAL: u32 = 8;
+const SNAP_THRESHOLD_LOGICAL: u32 = 48;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapSide {
+    Left,
+    Right,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     x: i32,
@@ -14,6 +26,7 @@ struct Anchor {
     x: i64,
     top: i32,
     right: bool,
+    docked: Option<SnapSide>,
 }
 
 impl Anchor {
@@ -29,6 +42,24 @@ impl Anchor {
             },
             top: rect.y,
             right,
+            docked: None,
+        }
+    }
+
+    fn snapped(rect: Rect, work: Rect, side: SnapSide) -> Self {
+        match side {
+            SnapSide::Left => Self {
+                x: i64::from(work.x),
+                top: rect.y,
+                right: false,
+                docked: Some(SnapSide::Left),
+            },
+            SnapSide::Right => Self {
+                x: i64::from(work.x) + i64::from(work.width),
+                top: rect.y,
+                right: true,
+                docked: Some(SnapSide::Right),
+            },
         }
     }
 }
@@ -53,7 +84,66 @@ fn clamp_axis(wanted: i64, origin: i32, span: u32, size: u32, margin: u32) -> i3
         .clamp(i32::MIN.into(), i32::MAX.into()) as i32
 }
 
+pub fn snap_rect_to_sides(rect: Rect, work: Rect, scale: f64) -> Option<(Rect, SnapSide)> {
+    let threshold = i64::from(scaled(SNAP_THRESHOLD_LOGICAL, scale));
+    let left_edge = i64::from(work.x);
+    let right_edge = i64::from(work.x) + i64::from(work.width);
+    let rect_left = i64::from(rect.x);
+    let rect_right = rect_left + i64::from(rect.width);
+
+    let dist_left = rect_left - left_edge;
+    let dist_right = right_edge - rect_right;
+
+    let side = match (dist_left <= threshold, dist_right <= threshold) {
+        (true, true) => {
+            if dist_left <= dist_right {
+                SnapSide::Left
+            } else {
+                SnapSide::Right
+            }
+        }
+        (true, false) => SnapSide::Left,
+        (false, true) => SnapSide::Right,
+        (false, false) => return None,
+    };
+
+    let snapped_x = match side {
+        SnapSide::Left => clamp_axis(left_edge, work.x, work.width, rect.width, 0),
+        SnapSide::Right => clamp_axis(
+            right_edge - i64::from(rect.width),
+            work.x,
+            work.width,
+            rect.width,
+            0,
+        ),
+    };
+    let snapped_y = clamp_axis(i64::from(rect.y), work.y, work.height, rect.height, 0);
+    Some((
+        Rect {
+            x: snapped_x,
+            y: snapped_y,
+            width: rect.width,
+            height: rect.height,
+        },
+        side,
+    ))
+}
+
 impl Placement {
+    pub fn record_snap(&mut self, mode: WindowMode, rect: Rect, work: Rect, side: SnapSide) {
+        if mode != WindowMode::Expanded {
+            self.floating = Some(Anchor::snapped(rect, work, side));
+            self.last_floating_rect = Some(rect);
+        }
+    }
+
+    pub fn observe_undocked(&mut self, mode: WindowMode, rect: Rect, work: Rect) {
+        if mode != WindowMode::Expanded {
+            self.floating = Some(Anchor::at(rect, work));
+            self.last_floating_rect = Some(rect);
+        }
+    }
+
     fn transition(
         &mut self,
         previous: WindowMode,
@@ -69,15 +159,17 @@ impl Placement {
             self.floating = Some(Anchor::at(current, work));
         }
         let (w, h) = match next {
-            WindowMode::Collapsed => (220, 54),
-            WindowMode::Compact => (384, 496),
-            WindowMode::Expanded => (896, 616),
+            WindowMode::Collapsed => COLLAPSED_SIZE,
+            WindowMode::Compact => COMPACT_SIZE,
+            WindowMode::Expanded => EXPANDED_SIZE,
         };
         let (width, height) = (scaled(w, scale), scaled(h, scale));
-        let (x, y) = if next == WindowMode::Expanded {
+        let margin = scaled(EDGE_MARGIN_LOGICAL, scale);
+        let (x, y, axis_margin) = if next == WindowMode::Expanded {
             (
                 i64::from(work.x) + (i64::from(work.width) - i64::from(width)) / 2,
                 i64::from(work.y) + (i64::from(work.height) - i64::from(height)) / 2,
+                margin,
             )
         } else {
             let anchor = self.floating.expect("floating anchor initialized above");
@@ -88,12 +180,12 @@ impl Placement {
                     anchor.x
                 },
                 i64::from(anchor.top),
+                if anchor.docked.is_some() { 0 } else { margin },
             )
         };
-        let margin = scaled(8, scale);
         let rect = Rect {
-            x: clamp_axis(x, work.x, work.width, width, margin),
-            y: clamp_axis(y, work.y, work.height, height, margin),
+            x: clamp_axis(x, work.x, work.width, width, axis_margin),
+            y: clamp_axis(y, work.y, work.height, height, axis_margin),
             width,
             height,
         };
@@ -114,13 +206,7 @@ pub fn apply_rect(window: &WebviewWindow, rect: Rect) -> tauri::Result<()> {
     window.set_position(PhysicalPosition::new(rect.x, rect.y))
 }
 
-pub fn apply_mode(
-    window: &WebviewWindow,
-    placement: &mut Placement,
-    previous: WindowMode,
-    target: WindowMode,
-    bring_to_front: bool,
-) -> Result<Rect, String> {
+fn monitor_work_and_rect(window: &WebviewWindow) -> Result<(Rect, Rect, f64), String> {
     let monitor = match window.current_monitor() {
         Ok(Some(current)) => current,
         _ => window
@@ -137,13 +223,59 @@ pub fn apply_mode(
     };
     let pos = window.outer_position().map_err(|e| e.to_string())?;
     let size = window.outer_size().map_err(|e| e.to_string())?;
-    let original = Rect {
+    let current = Rect {
         x: pos.x,
         y: pos.y,
         width: size.width,
         height: size.height,
     };
-    let dest = placement.transition(previous, target, original, work, monitor.scale_factor());
+    Ok((work, current, monitor.scale_factor()))
+}
+
+pub fn snap_to_sides(
+    window: &WebviewWindow,
+    placement: &mut Placement,
+    mode: WindowMode,
+) -> Result<Option<SnapSide>, String> {
+    let (work, current, scale) = monitor_work_and_rect(window)?;
+    if let Some((snapped, side)) = snap_rect_to_sides(current, work, scale) {
+        if snapped != current {
+            window
+                .set_position(PhysicalPosition::new(snapped.x, snapped.y))
+                .map_err(|e| e.to_string())?;
+        }
+        placement.record_snap(mode, snapped, work, side);
+        Ok(Some(side))
+    } else {
+        placement.observe_undocked(mode, current, work);
+        Ok(None)
+    }
+}
+
+pub fn is_mouse_button_down() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON,
+        };
+        (GetAsyncKeyState(i32::from(VK_LBUTTON)) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(i32::from(VK_RBUTTON)) as u16 & 0x8000) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub fn apply_mode(
+    window: &WebviewWindow,
+    placement: &mut Placement,
+    previous: WindowMode,
+    target: WindowMode,
+    bring_to_front: bool,
+) -> Result<Rect, String> {
+    let (work, original, scale) = monitor_work_and_rect(window)?;
+    let dest = placement.transition(previous, target, original, work, scale);
     let apply = || -> tauri::Result<()> {
         apply_rect(window, dest)?;
         if bring_to_front || target != WindowMode::Collapsed {
@@ -178,20 +310,20 @@ mod tests {
     fn both_corners_stay_anchored_and_native_drags_are_observed() {
         let area = rect(0, 32, 1920, 1048);
         let mut p = Placement::default();
-        let left = rect(80, 75, 220, 54);
+        let left = rect(80, 75, 248, 54);
         let compact = p.transition(Collapsed, Compact, left, area, 1.0);
         assert_eq!(compact, rect(80, 75, 384, 496));
         let dragged = rect(1490, 300, 384, 496);
         assert_eq!(
             p.transition(Compact, Collapsed, dragged, area, 1.0),
-            rect(1654, 300, 220, 54)
+            rect(1626, 300, 248, 54)
         );
     }
 
     #[test]
     fn expansion_center_and_restore_ignore_expanded_window_drags() {
         let area = rect(-1920, -200, 1920, 1040);
-        let pill = rect(-330, -50, 220, 54);
+        let pill = rect(-358, -50, 248, 54);
         let mut p = Placement::default();
         let expanded = p.transition(Collapsed, Expanded, pill, area, 1.0);
         assert_eq!(expanded, rect(-1408, 12, 896, 616));
@@ -205,27 +337,66 @@ mod tests {
     fn fractional_dpi_clamps_all_edges_inside_offset_work_area() {
         let area = rect(-1600, 60, 1600, 940);
         let mut p = Placement::default();
-        let outside = rect(-190, 970, 275, 68);
+        let outside = rect(-190, 970, 310, 68);
         let compact = p.transition(Collapsed, Compact, outside, area, 1.25);
         assert_eq!(compact, rect(-490, 370, 480, 620));
         let outside = rect(-1800, 0, 480, 620);
         assert_eq!(
             p.transition(Compact, Collapsed, outside, area, 1.25),
-            rect(-1590, 70, 275, 68)
+            rect(-1590, 70, 310, 68)
         );
     }
 
     #[test]
     fn impossible_margins_and_oversized_modes_keep_fixed_size_and_reachable_origin() {
-        assert_eq!(clamp_axis(900, 20, 224, 220, 8), 22);
+        assert_eq!(clamp_axis(900, 20, 252, 248, 8), 22);
         let area = rect(-300, 10, 320, 240);
         let target = Placement::default().transition(
             Collapsed,
             Expanded,
-            rect(-280, 25, 220, 54),
+            rect(-280, 25, 248, 54),
             area,
             1.0,
         );
         assert_eq!(target, rect(-300, 10, 896, 616));
+    }
+
+    #[test]
+    fn snapping_near_either_side_docks_cleanly_and_survives_mode_transitions() {
+        let area = rect(0, 0, 1920, 1040);
+        // Near left edge (32px <= 48px threshold) snaps to x = 0.
+        let near_left = rect(32, 180, 248, 54);
+        let (snapped_left, side_left) = snap_rect_to_sides(near_left, area, 1.0).unwrap();
+        assert_eq!(side_left, SnapSide::Left);
+        assert_eq!(snapped_left, rect(0, 180, 248, 54));
+
+        // Near right edge (20px <= 48px threshold) snaps flush to right edge.
+        let near_right = rect(1652, 240, 248, 54);
+        let (snapped_right, side_right) = snap_rect_to_sides(near_right, area, 1.0).unwrap();
+        assert_eq!(side_right, SnapSide::Right);
+        assert_eq!(snapped_right, rect(1672, 240, 248, 54));
+
+        // Center of screen does not snap.
+        assert!(snap_rect_to_sides(rect(700, 200, 248, 54), area, 1.0).is_none());
+
+        // Docked side stays flush across Collapsed -> Compact -> Expanded -> Collapsed.
+        let mut p = Placement::default();
+        p.record_snap(Collapsed, snapped_right, area, side_right);
+        let compact = p.transition(Collapsed, Compact, snapped_right, area, 1.0);
+        assert_eq!(compact, rect(1536, 240, 384, 496));
+        let expanded = p.transition(Compact, Expanded, compact, area, 1.0);
+        assert_eq!(expanded, rect(512, 212, 896, 616));
+        let collapsed_again = p.transition(Expanded, Collapsed, expanded, area, 1.0);
+        assert_eq!(collapsed_again, snapped_right);
+    }
+
+    #[test]
+    fn snapping_respects_hi_dpi_and_negative_secondary_monitors() {
+        let secondary = rect(-1920, 0, 1920, 1040);
+        // At 1.5x DPI, threshold is 72px; 60px from left edge snaps.
+        let near = rect(-1860, -20, 372, 81);
+        let (snapped, side) = snap_rect_to_sides(near, secondary, 1.5).unwrap();
+        assert_eq!(side, SnapSide::Left);
+        assert_eq!(snapped, rect(-1920, 0, 372, 81));
     }
 }

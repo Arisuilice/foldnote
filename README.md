@@ -37,17 +37,18 @@
 
 ## Features
 
-- **Three-State Frameless Floating Window**
-  - **Collapsed Pill (`204 × 38 px`)** — Stays unobtrusively pinned to your desktop edge with a live status dot and 1-line summary. Drag to reposition anywhere, or single-click to expand.
-  - **Compact Floating Card (`368 × 480 px`)** — Editorial Markdown rendering with GFM tables, code blocks, quotes, and clickable task checkboxes. Double-click anywhere in the card body to edit inline.
+- **Three-State Frameless Floating Window (Edge Snapping + Auto-Collapse)**
+  - **Collapsed Pill (`232 × 38 px`)** — Stays unobtrusively docked to your desktop edge with a clickable **Auto / Manual** toggle and 1-line summary. Drag near the left or right screen edge to **auto-snap**, or single-click to expand.
+  - **Compact Floating Card (`368 × 480 px`)** — Editorial Markdown rendering with GFM tables, code blocks, quotes, and clickable task checkboxes. Double-click anywhere in the card body to edit inline; **click outside to auto-collapse** back into the pill.
   - **Expanded Split-View Editor (`880 × 600 px`)** — Distraction-free `Edit` / `Split` / `Preview` workspace with real-time synchronized Markdown rendering.
 - **Event-Driven Clipboard Capture (Auto & Manual)**
   - Uses native Windows `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`) for zero-polling, instant clipboard capture.
-  - One-click toggle between **Auto-Paste** (emerald indicator) and **Manual Paste**.
+  - One-click toggle between **Auto-Paste** (emerald indicator) and **Manual Paste** from both the expanded header and the **collapsed pill**.
   - **Self-Write Suppression** — Copying or cutting from FoldNote itself records a content hash, clipboard sequence number, and time guard so your own actions never echo back as an auto-paste.
-- **One-Click Copy & Cut with Safety Net**
-  - Edit directly in the mini-card or expanded workbench, then **Copy** or **Cut** (copies and clears the card) in one click.
-  - Automatic 20-entry local **History** snapshots and an ephemeral **Undo** toast whenever auto-paste or cut replaces content.
+- **One-Click Copy, Cut, History & Permanent Archive**
+  - Edit directly in the mini-card or expanded workbench, then **Copy**, **Cut** (copies and clears the card), or **Archive** (`Ctrl + S`) in one click.
+  - Automatic 20-entry local **History** snapshots (with one-click archive rescue) and an ephemeral **Undo** toast whenever auto-paste or cut replaces content.
+  - **Permanent Archive Drawer** — Save important notes, prompts, and checklists permanently with search filtering, one-click restore, direct copy, and delete.
 - **Pure Minimalist Monochrome Design**
   - Matte dark mode by default (`#111111` surface, `#262626` hairline dividers, `#F5F5F5` typography) with an instant switch to pure white light mode.
 - **Native Desktop Ergonomics**
@@ -62,6 +63,7 @@
 | `Alt + Shift + Space` | Global (OS-wide) | Toggle expand / collapse from anywhere |
 | `Ctrl + E` | In-window | Toggle between Compact Card and Expanded Editor |
 | `Ctrl + 1` / `2` / `3` | Expanded Editor | Switch `Edit` / `Split` / `Preview` layout |
+| `Ctrl + S` | In-window | One-click **Archive** current Markdown note |
 | `Ctrl + Shift + C` | In-window | One-click **Copy** entire Markdown note |
 | `Ctrl + Shift + X` | In-window | One-click **Cut** entire Markdown note and clear card |
 | `Ctrl + V` | Preview mode | Manual paste from system clipboard |
@@ -121,7 +123,8 @@ foldnote/
 │   │   ├── CompactCard.tsx     # Mini floating card (Markdown render & inline edit)
 │   │   ├── ExpandedWorkbench.tsx # 50/50 split-view focus editor
 │   │   ├── MarkdownView.tsx    # GFM renderer with interactive task checkboxes
-│   │   ├── HistoryPopover.tsx  # 20-item local snapshot drawer
+│   │   ├── HistoryPopover.tsx  # 20-item local snapshot drawer (with archive action)
+│   │   ├── ArchivePopover.tsx  # Permanent archive drawer (filter, restore, copy, delete)
 │   │   └── ToastBar.tsx        # Minimal undoable status toast
 │   ├── lib/
 │   │   ├── ipc.ts              # Typed Tauri v2 IPC bridge + browser mock fallback

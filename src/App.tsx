@@ -6,11 +6,15 @@ import type {
   WindowMode,
 } from "./types";
 import {
+  archiveNote,
   clearHistory,
+  copyArchiveItem,
   copyToClipboard,
   cutToClipboard,
+  deleteArchiveItem,
   getAppState,
   pasteFromClipboard,
+  restoreArchiveItem,
   restoreHistoryItem,
   saveContent,
   setAlwaysOnTop,
@@ -33,6 +37,7 @@ export default function App() {
     alwaysOnTop: true,
     theme: "dark",
     history: [],
+    archives: [],
   });
   const [ready, setReady] = useState(false);
   const [compactSubMode, setCompactSubMode] = useState<"preview" | "edit">(
@@ -40,10 +45,11 @@ export default function App() {
   );
   const [expandedLayout, setExpandedLayout] = useState<ExpandedLayout>("split");
   const [showHistory, setShowHistory] = useState(false);
+  const [showArchive, setShowArchive] = useState(false);
   const [flashCapture, setFlashCapture] = useState(false);
-  const [feedbackAction, setFeedbackAction] = useState<"copy" | "cut" | null>(
-    null
-  );
+  const [feedbackAction, setFeedbackAction] = useState<
+    "copy" | "cut" | "archive" | null
+  >(null);
   const [toast, setToast] = useState<{
     message: string;
     undoable?: boolean;
@@ -73,7 +79,7 @@ export default function App() {
     }, 900);
   }, []);
 
-  const triggerFeedback = useCallback((kind: "copy" | "cut") => {
+  const triggerFeedback = useCallback((kind: "copy" | "cut" | "archive") => {
     if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
     setFeedbackAction(kind);
     feedbackTimerRef.current = window.setTimeout(() => {
@@ -129,6 +135,10 @@ export default function App() {
         if (!active) return;
         setState((prev) => ({ ...prev, mode }));
         setShowHistory(false);
+        setShowArchive(false);
+        if (mode === "collapsed") {
+          setCompactSubMode("preview");
+        }
       },
       onStateUpdated: (snapshot) => {
         if (!active) return;
@@ -148,10 +158,23 @@ export default function App() {
     };
   }, [triggerFlash, triggerToast]);
 
+  // Flush debounced edits immediately when the window loses focus (before auto-collapse)
+  useEffect(() => {
+    const onBlur = () => {
+      flushPendingSave();
+    };
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, [flushPendingSave]);
+
   const handleModeChange = useCallback(
     async (nextMode: WindowMode) => {
       await flushPendingSave();
       setShowHistory(false);
+      setShowArchive(false);
+      if (nextMode === "collapsed") {
+        setCompactSubMode("preview");
+      }
       setState((prev) => ({ ...prev, mode: nextMode }));
       try {
         const confirmed = await setWindowMode(nextMode);
@@ -307,6 +330,76 @@ export default function App() {
     }
   }, []);
 
+  const handleArchiveCurrent = useCallback(async () => {
+    const text = contentRef.current;
+    if (!text.trim()) return;
+    await flushPendingSave();
+    const existed = state.archives.some((a) => a.content === text);
+    try {
+      const snapshot = await archiveNote(text);
+      setState(snapshot);
+      triggerFeedback("archive");
+      triggerToast(existed ? "Updated in archive" : "Saved to archive");
+    } catch {
+      triggerToast("Archive failed");
+    }
+  }, [flushPendingSave, state.archives, triggerFeedback, triggerToast]);
+
+  const handleArchiveText = useCallback(
+    async (text: string) => {
+      if (!text.trim()) return;
+      try {
+        const snapshot = await archiveNote(text);
+        setState(snapshot);
+        triggerToast("Saved to archive");
+      } catch {
+        triggerToast("Archive failed");
+      }
+    },
+    [triggerToast]
+  );
+
+  const handleSelectArchive = useCallback(
+    async (id: string) => {
+      await flushPendingSave();
+      undoContentRef.current = contentRef.current;
+      try {
+        const snapshot = await restoreArchiveItem(id);
+        setState(snapshot);
+        setShowArchive(false);
+        triggerToast("Archive restored", Boolean(undoContentRef.current));
+      } catch {
+        triggerToast("Failed to restore archive");
+      }
+    },
+    [flushPendingSave, triggerToast]
+  );
+
+  const handleCopyArchive = useCallback(
+    async (id: string) => {
+      try {
+        await copyArchiveItem(id);
+        triggerToast("Copied from archive");
+      } catch {
+        triggerToast("Copy failed");
+      }
+    },
+    [triggerToast]
+  );
+
+  const handleDeleteArchive = useCallback(
+    async (id: string) => {
+      try {
+        const snapshot = await deleteArchiveItem(id);
+        setState(snapshot);
+        triggerToast("Removed from archive");
+      } catch {
+        triggerToast("Delete failed");
+      }
+    },
+    [triggerToast]
+  );
+
   const handleStartDrag = useCallback(() => {
     startWindowDrag().catch(() => {});
   }, []);
@@ -317,6 +410,10 @@ export default function App() {
       const mod = e.ctrlKey || e.metaKey;
 
       if (e.key === "Escape") {
+        if (showArchive) {
+          setShowArchive(false);
+          return;
+        }
         if (showHistory) {
           setShowHistory(false);
           return;
@@ -333,6 +430,17 @@ export default function App() {
           handleModeChange("collapsed");
           return;
         }
+      }
+
+      if (
+        mod &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === "s" &&
+        state.mode !== "collapsed"
+      ) {
+        e.preventDefault();
+        handleArchiveCurrent();
+        return;
       }
 
       if (mod && !e.shiftKey && e.key.toLowerCase() === "e") {
@@ -389,10 +497,12 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     compactSubMode,
+    handleArchiveCurrent,
     handleCopy,
     handleCut,
     handleManualPaste,
     handleModeChange,
+    showArchive,
     showHistory,
     state.mode,
   ]);
@@ -400,6 +510,10 @@ export default function App() {
   if (!ready) {
     return null;
   }
+
+  const isCurrentArchived =
+    Boolean(state.content.trim()) &&
+    state.archives.some((a) => a.content === state.content);
 
   return (
     <div
@@ -413,6 +527,7 @@ export default function App() {
           autoPaste={state.autoPaste}
           flashCapture={flashCapture}
           onExpand={() => handleModeChange("compact")}
+          onToggleAutoPaste={handleToggleAutoPaste}
           onStartDrag={handleStartDrag}
         />
       )}
@@ -425,7 +540,10 @@ export default function App() {
           theme={state.theme}
           subMode={compactSubMode}
           history={state.history}
+          archives={state.archives}
           showHistory={showHistory}
+          showArchive={showArchive}
+          isCurrentArchived={isCurrentArchived}
           flashCapture={flashCapture}
           feedbackAction={feedbackAction}
           toast={toast}
@@ -441,12 +559,25 @@ export default function App() {
           onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
           onExpand={() => handleModeChange("expanded")}
           onCollapse={() => handleModeChange("collapsed")}
+          onArchiveCurrent={handleArchiveCurrent}
+          onArchiveText={handleArchiveText}
           onCopy={handleCopy}
           onCut={handleCut}
-          onToggleHistory={() => setShowHistory((s) => !s)}
+          onToggleHistory={() => {
+            setShowArchive(false);
+            setShowHistory((s) => !s);
+          }}
           onSelectHistory={handleSelectHistory}
           onClearHistory={handleClearHistory}
           onCloseHistory={() => setShowHistory(false)}
+          onToggleArchive={() => {
+            setShowHistory(false);
+            setShowArchive((s) => !s);
+          }}
+          onSelectArchive={handleSelectArchive}
+          onCopyArchive={handleCopyArchive}
+          onDeleteArchive={handleDeleteArchive}
+          onCloseArchive={() => setShowArchive(false)}
           onUndo={handleUndo}
           onStartDrag={handleStartDrag}
         />
@@ -459,7 +590,10 @@ export default function App() {
           theme={state.theme}
           layout={expandedLayout}
           history={state.history}
+          archives={state.archives}
           showHistory={showHistory}
+          showArchive={showArchive}
+          isCurrentArchived={isCurrentArchived}
           flashCapture={flashCapture}
           feedbackAction={feedbackAction}
           toast={toast}
@@ -471,12 +605,25 @@ export default function App() {
           onToggleTheme={handleToggleTheme}
           onShrinkToCompact={() => handleModeChange("compact")}
           onCollapse={() => handleModeChange("collapsed")}
+          onArchiveCurrent={handleArchiveCurrent}
+          onArchiveText={handleArchiveText}
           onCopy={handleCopy}
           onCut={handleCut}
-          onToggleHistory={() => setShowHistory((s) => !s)}
+          onToggleHistory={() => {
+            setShowArchive(false);
+            setShowHistory((s) => !s);
+          }}
           onSelectHistory={handleSelectHistory}
           onClearHistory={handleClearHistory}
           onCloseHistory={() => setShowHistory(false)}
+          onToggleArchive={() => {
+            setShowHistory(false);
+            setShowArchive((s) => !s);
+          }}
+          onSelectArchive={handleSelectArchive}
+          onCopyArchive={handleCopyArchive}
+          onDeleteArchive={handleDeleteArchive}
+          onCloseArchive={() => setShowArchive(false)}
           onUndo={handleUndo}
           onStartDrag={handleStartDrag}
         />

@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 pub const HISTORY_LIMIT: usize = 20;
+pub const ARCHIVE_LIMIT: usize = 500;
 const WELCOME: &str = "# FoldNote\n\n> Copy any Markdown text to auto-capture here.\n\n- [x] Minimalist floating card\n- [ ] Double-click to edit inline\n- [ ] Expand for split-view editing";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -49,6 +50,15 @@ pub struct HistoryItem {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveItem {
+    pub id: String,
+    pub content: String,
+    pub preview: String,
+    pub created_at: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppStateSnapshot {
     pub content: String,
@@ -57,6 +67,7 @@ pub struct AppStateSnapshot {
     pub always_on_top: bool,
     pub theme: ThemeMode,
     pub history: Vec<HistoryItem>,
+    pub archives: Vec<ArchiveItem>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -83,6 +94,7 @@ impl Default for AppStateSnapshot {
             always_on_top: true,
             theme: ThemeMode::Dark,
             history: Vec::new(),
+            archives: Vec::new(),
         }
     }
 }
@@ -187,6 +199,52 @@ impl AppStateSnapshot {
         }
         Ok(())
     }
+
+    pub fn archive_content(&mut self, content: &str) -> Result<ArchiveItem, String> {
+        if content.trim().is_empty() {
+            return Err("Cannot archive empty content".into());
+        }
+        let timestamp = now_ms();
+        let id = if let Some(pos) = self.archives.iter().position(|a| a.content == content) {
+            self.archives.remove(pos).id
+        } else {
+            Uuid::new_v4().to_string()
+        };
+        let item = ArchiveItem {
+            id,
+            content: content.into(),
+            preview: preview(content),
+            created_at: timestamp,
+        };
+        self.archives.insert(0, item.clone());
+        self.archives.truncate(ARCHIVE_LIMIT);
+        Ok(item)
+    }
+
+    pub fn restore_archive(&mut self, id: &str) -> Result<(), String> {
+        let content = self
+            .archives
+            .iter()
+            .find(|a| a.id == id)
+            .ok_or("Archive item not found")?
+            .content
+            .clone();
+        if self.content != content {
+            let previous = std::mem::replace(&mut self.content, content);
+            self.remember(&previous, HistorySource::Edit, now_ms());
+        }
+        Ok(())
+    }
+
+    pub fn delete_archive(&mut self, id: &str) -> Result<(), String> {
+        let pos = self
+            .archives
+            .iter()
+            .position(|a| a.id == id)
+            .ok_or("Archive item not found")?;
+        self.archives.remove(pos);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -200,7 +258,7 @@ mod tests {
             value,
             serde_json::json!({
                 "content": WELCOME, "mode": "collapsed", "theme": "dark",
-                "autoPaste": true, "alwaysOnTop": true, "history": []
+                "autoPaste": true, "alwaysOnTop": true, "history": [], "archives": []
             })
         );
         assert_eq!(WindowMode::Collapsed.toggled(), WindowMode::Compact);
@@ -276,5 +334,47 @@ mod tests {
         s.restore(&id).unwrap();
         assert_eq!(s.restore("missing"), Err("History item not found".into()));
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn archive_deduplicates_restores_and_deletes_without_losing_current_note() {
+        let mut s = AppStateSnapshot::default();
+        assert_eq!(
+            s.archive_content("   "),
+            Err("Cannot archive empty content".into())
+        );
+
+        let first = s.archive_content("# First\nbody").unwrap();
+        let second = s.archive_content("# Second").unwrap();
+        assert_eq!(s.archives.len(), 2);
+        assert_eq!(s.archives[0].id, second.id);
+        assert_eq!(s.archives[0].preview, "Second");
+
+        // Archiving duplicate content moves it to top and preserves its id.
+        let bumped = s.archive_content("# First\nbody").unwrap();
+        assert_eq!(s.archives.len(), 2);
+        assert_eq!(bumped.id, first.id);
+        assert_eq!(s.archives[0].id, first.id);
+
+        // Restoring an archive preserves displaced current content in history.
+        s.content = "working draft".into();
+        s.restore_archive(&second.id).unwrap();
+        assert_eq!(s.content, "# Second");
+        assert_eq!(s.history[0].content, "working draft");
+        assert_eq!(s.history[0].source, HistorySource::Edit);
+        assert_eq!(s.archives.len(), 2);
+
+        // Deleting removes only the requested archive item.
+        s.delete_archive(&first.id).unwrap();
+        assert_eq!(s.archives.len(), 1);
+        assert_eq!(s.archives[0].id, second.id);
+        assert_eq!(
+            s.delete_archive("missing"),
+            Err("Archive item not found".into())
+        );
+        assert_eq!(
+            s.restore_archive("missing"),
+            Err("Archive item not found".into())
+        );
     }
 }

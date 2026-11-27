@@ -1,10 +1,11 @@
-import { Trash2, X } from "lucide-react";
+import { BookmarkPlus, Trash2, X } from "lucide-react";
 import type { HistoryItem } from "../types";
 import { formatRelativeTime } from "../lib/markdown";
 
 interface HistoryPopoverProps {
   items: HistoryItem[];
   onSelect: (id: string) => void;
+  onArchive: (content: string) => void;
   onClear: () => void;
   onClose: () => void;
 }
@@ -19,6 +20,7 @@ const SOURCE_LABELS: Record<HistoryItem["source"], string> = {
 export function HistoryPopover({
   items,
   onSelect,
+  onArchive,
   onClear,
   onClose,
 }: HistoryPopoverProps) {
@@ -76,26 +78,48 @@ export function HistoryPopover({
           </div>
         ) : (
           items.map((item) => (
-            <button
+            <div
               key={item.id}
-              type="button"
+              role="button"
+              tabIndex={0}
               onClick={() => onSelect(item.id)}
-              className="w-full text-left px-2.5 py-2 rounded-[7px] transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelect(item.id);
+                }
+              }}
+              className="group w-full text-left px-2.5 py-2 rounded-[7px] transition-colors cursor-pointer hover:bg-[var(--bg-hover)] flex items-center justify-between gap-2"
             >
-              <div
-                className="text-[12px] font-medium truncate"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {item.preview || "Empty"}
+              <div className="min-w-0 flex-1">
+                <div
+                  className="text-[12px] font-medium truncate"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {item.preview || "Empty"}
+                </div>
+                <div
+                  className="mt-0.5 flex items-center justify-between text-[10.5px] fn-mono"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <span>{SOURCE_LABELS[item.source]}</span>
+                  <span>{formatRelativeTime(item.createdAt)}</span>
+                </div>
               </div>
-              <div
-                className="mt-0.5 flex items-center justify-between text-[10.5px] fn-mono"
-                style={{ color: "var(--text-muted)" }}
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onArchive(item.content);
+                }}
+                title="转存到归档"
+                className="w-6 h-6 rounded-md inline-flex items-center justify-center shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity cursor-pointer hover:bg-[var(--bg-active)]"
+                style={{ color: "var(--text-secondary)" }}
               >
-                <span>{SOURCE_LABELS[item.source]}</span>
-                <span>{formatRelativeTime(item.createdAt)}</span>
-              </div>
-            </button>
+                <BookmarkPlus size={12.5} strokeWidth={1.6} />
+              </button>
+            </div>
           ))
         )}
       </div>

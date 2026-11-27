@@ -5,8 +5,82 @@ use crate::{
     tray::AutoPasteItem,
     window::{self, Placement},
 };
-use std::{sync::Mutex, time::Instant};
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle, Emitter, Manager};
+
+const BLUR_COLLAPSE_DELAY: Duration = Duration::from_millis(120);
+const MODE_CHANGE_BLUR_GRACE: Duration = Duration::from_millis(250);
+const DRAG_END_BLUR_GRACE: Duration = Duration::from_millis(150);
+const DRAG_POLL_INTERVAL: Duration = Duration::from_millis(16);
+const DRAG_SETTLE_DELAY: Duration = Duration::from_millis(35);
+const MAX_DRAG_WAIT: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub struct WindowInteraction {
+    drag_token: AtomicU64,
+    dragging: AtomicBool,
+    blur_token: AtomicU64,
+    suppress_blur_until: Mutex<Option<Instant>>,
+}
+
+impl WindowInteraction {
+    fn begin_drag(&self) -> u64 {
+        self.blur_token.fetch_add(1, Ordering::AcqRel);
+        self.dragging.store(true, Ordering::Release);
+        self.drag_token.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn finish_drag(&self, token: u64) -> bool {
+        if self.drag_token.load(Ordering::Acquire) != token {
+            return false;
+        }
+        self.dragging.store(false, Ordering::Release);
+        self.suppress_blur_for(DRAG_END_BLUR_GRACE);
+        true
+    }
+
+    fn current_drag_token(&self) -> u64 {
+        self.drag_token.load(Ordering::Acquire)
+    }
+
+    fn is_dragging(&self) -> bool {
+        self.dragging.load(Ordering::Acquire)
+    }
+
+    fn next_blur_token(&self) -> u64 {
+        self.blur_token.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn current_blur_token(&self) -> u64 {
+        self.blur_token.load(Ordering::Acquire)
+    }
+
+    fn suppress_blur_for(&self, duration: Duration) {
+        self.blur_token.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut guard) = self.suppress_blur_until.lock() {
+            let until = Instant::now() + duration;
+            *guard = Some(match *guard {
+                Some(existing) if existing > until => existing,
+                _ => until,
+            });
+        }
+    }
+
+    fn is_blur_suppressed(&self) -> bool {
+        self.suppress_blur_until
+            .lock()
+            .ok()
+            .and_then(|guard| *guard)
+            .is_some_and(|until| Instant::now() < until)
+    }
+}
 
 pub struct Session {
     store: Store,
@@ -61,6 +135,9 @@ fn change_mode(
     focus: bool,
 ) -> Result<WindowMode, String> {
     let window = window::main_window(app)?;
+    if let Some(interaction) = app.try_state::<Arc<WindowInteraction>>() {
+        interaction.suppress_blur_for(MODE_CHANGE_BLUR_GRACE);
+    }
     let snapshot = with_session(app, |session| {
         let previous = session.store.snapshot.mode;
         let mode = requested.unwrap_or_else(|| previous.toggled());
@@ -218,10 +295,112 @@ pub fn clear_history(app: AppHandle) -> Result<AppStateSnapshot, String> {
 }
 
 #[tauri::command]
+pub fn archive_note(app: AppHandle, content: String) -> Result<AppStateSnapshot, String> {
+    edit(&app, |s| s.archive_content(&content).map(|_| ()))
+}
+
+#[tauri::command]
+pub fn restore_archive_item(app: AppHandle, id: String) -> Result<AppStateSnapshot, String> {
+    edit(&app, |s| s.restore_archive(&id))
+}
+
+#[tauri::command]
+pub fn delete_archive_item(app: AppHandle, id: String) -> Result<AppStateSnapshot, String> {
+    edit(&app, |s| s.delete_archive(&id))
+}
+
+#[tauri::command]
+pub fn copy_archive_item(app: AppHandle, id: String) -> Result<(), String> {
+    let owner = app.state::<Listener>().hwnd;
+    with_session(&app, |session| {
+        let content = session
+            .store
+            .snapshot
+            .archives
+            .iter()
+            .find(|a| a.id == id)
+            .ok_or("Archive item not found")?
+            .content
+            .clone();
+        clipboard::write(owner, &content, &mut session.suppression)
+    })
+}
+
+fn snap_after_drag(app: &AppHandle) -> Result<(), String> {
+    let window = window::main_window(app)?;
+    with_session(app, |session| {
+        let mode = session.store.snapshot.mode;
+        let _ = window::snap_to_sides(&window, &mut session.placement, mode)?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
 pub fn start_window_drag(app: AppHandle) -> Result<(), String> {
-    window::main_window(&app)?
-        .start_dragging()
-        .map_err(|e| e.to_string())
+    let interaction = app.state::<Arc<WindowInteraction>>().inner().clone();
+    let token = interaction.begin_drag();
+    if let Err(e) = window::main_window(&app)?.start_dragging() {
+        interaction.finish_drag(token);
+        return Err(e.to_string());
+    }
+    let app_handle = app.clone();
+    let _ = thread::Builder::new()
+        .name("foldnote-snap".into())
+        .spawn(move || {
+            let started = Instant::now();
+            while window::is_mouse_button_down() && started.elapsed() < MAX_DRAG_WAIT {
+                if interaction.current_drag_token() != token {
+                    return;
+                }
+                thread::sleep(DRAG_POLL_INTERVAL);
+            }
+            thread::sleep(DRAG_SETTLE_DELAY);
+            if !interaction.finish_drag(token) {
+                return;
+            }
+            if let Err(e) = snap_after_drag(&app_handle) {
+                eprintln!("Edge snap: {e}");
+            }
+        });
+    Ok(())
+}
+
+pub fn handle_focus_change(app: &AppHandle, focused: bool) {
+    let Some(interaction) = app.try_state::<Arc<WindowInteraction>>() else {
+        return;
+    };
+    let interaction = interaction.inner().clone();
+    let token = interaction.next_blur_token();
+    if focused || interaction.is_dragging() || interaction.is_blur_suppressed() {
+        return;
+    }
+    let app_handle = app.clone();
+    let _ = thread::Builder::new()
+        .name("foldnote-blur-collapse".into())
+        .spawn(move || {
+            thread::sleep(BLUR_COLLAPSE_DELAY);
+            if interaction.current_blur_token() != token
+                || interaction.is_dragging()
+                || interaction.is_blur_suppressed()
+            {
+                return;
+            }
+            let Ok(window) = window::main_window(&app_handle) else {
+                return;
+            };
+            if window.is_focused().unwrap_or(false) {
+                return;
+            }
+            let should_collapse = with_session(&app_handle, |session| {
+                Ok(session.store.snapshot.mode != WindowMode::Collapsed)
+            })
+            .unwrap_or(false);
+            if should_collapse {
+                if let Err(e) = change_mode(&app_handle, Some(WindowMode::Collapsed), false) {
+                    eprintln!("Auto-collapse on blur: {e}");
+                }
+            }
+        });
 }
 
 pub fn capture(app: &AppHandle, sample: Sample) -> Result<(), String> {

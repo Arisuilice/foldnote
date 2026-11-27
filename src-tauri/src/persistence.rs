@@ -1,4 +1,4 @@
-use crate::state::{AppStateSnapshot, HISTORY_LIMIT};
+use crate::state::{AppStateSnapshot, ARCHIVE_LIMIT, HISTORY_LIMIT};
 use std::{
     env, fs, io,
     io::Write,
@@ -35,6 +35,7 @@ impl Store {
             Err(e) => return Err(e),
         };
         snapshot.history.truncate(HISTORY_LIMIT);
+        snapshot.archives.truncate(ARCHIVE_LIMIT);
         Ok(Self { path, snapshot })
     }
 
@@ -79,6 +80,7 @@ mod tests {
         assert!(path.is_file());
         let mut next = store.snapshot.clone();
         next.cut("> 第一条 📝");
+        next.archive_content("# Archived\nkept forever").unwrap();
         next.content = "multiline\r\nmarkdown".into();
         next.mode = WindowMode::Expanded;
         next.theme = ThemeMode::Light;
