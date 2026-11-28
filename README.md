@@ -26,11 +26,7 @@
 ## Preview
 
 <p align="center">
-  <img src="./assets/preview-dark.jpg" width="100%" alt="FoldNote Dark Expanded Split-View Editor" />
-</p>
-
-<p align="center">
-  <img src="./assets/preview-light.jpg" width="100%" alt="FoldNote Light Collapsed Pill and Compact Floating Card" />
+  <img src="./assets/preview.png" width="100%" alt="FoldNote floating note card and split-view Markdown editor" />
 </p>
 
 ---

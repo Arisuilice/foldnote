@@ -34,15 +34,9 @@ pub fn run() {
             let handle = app.handle();
             let store = persistence::Store::open(persistence::state_path()?)?;
             let window = window::main_window(handle)?;
-            let mut placement = window::Placement::default();
+            let mode = store.snapshot.mode;
+            let placement = window::place_at_startup(&window, mode)?;
             window.set_always_on_top(store.snapshot.always_on_top)?;
-            window::apply_mode(
-                &window,
-                &mut placement,
-                state::WindowMode::Collapsed,
-                store.snapshot.mode,
-                false,
-            )?;
             let auto = store.snapshot.auto_paste;
             app.manage(Arc::new(commands::WindowInteraction::default()));
             app.manage(Mutex::new(commands::Session::new(store, placement)));
@@ -53,8 +47,12 @@ pub fn run() {
                 }
             });
             tray::install(handle, auto)?;
-            app.manage(clipboard::Listener::start(window, auto)?);
+            app.manage(clipboard::Listener::start(window.clone(), auto)?);
             install_shortcut(handle);
+            window.show()?;
+            if mode != state::WindowMode::Collapsed {
+                window.set_focus()?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -74,6 +74,15 @@ fn scaled(logical: u32, scale: f64) -> u32 {
     (f64::from(logical) * scale).round() as u32
 }
 
+fn mode_size(mode: WindowMode, scale: f64) -> (u32, u32) {
+    let (width, height) = match mode {
+        WindowMode::Collapsed => COLLAPSED_SIZE,
+        WindowMode::Compact => COMPACT_SIZE,
+        WindowMode::Expanded => EXPANDED_SIZE,
+    };
+    (scaled(width, scale), scaled(height, scale))
+}
+
 fn clamp_axis(wanted: i64, origin: i32, span: u32, size: u32, margin: u32) -> i32 {
     let start = i64::from(origin);
     let free = i64::from(span.saturating_sub(size));
@@ -130,6 +139,33 @@ pub fn snap_rect_to_sides(rect: Rect, work: Rect, scale: f64) -> Option<(Rect, S
 }
 
 impl Placement {
+    fn at_startup(mode: WindowMode, work: Rect, scale: f64) -> (Self, Rect) {
+        let right_centered = |mode| {
+            let (width, height) = mode_size(mode, scale);
+            Rect {
+                x: work
+                    .x
+                    .saturating_add_unsigned(work.width.saturating_sub(width)),
+                y: work
+                    .y
+                    .saturating_add_unsigned(work.height.saturating_sub(height) / 2),
+                width,
+                height,
+            }
+        };
+        let initial = right_centered(mode);
+        let floating = if mode == WindowMode::Expanded {
+            right_centered(WindowMode::Collapsed)
+        } else {
+            initial
+        };
+        let placement = Self {
+            floating: Some(Anchor::snapped(floating, work, SnapSide::Right)),
+            last_floating_rect: Some(floating),
+        };
+        (placement, initial)
+    }
+
     pub fn record_snap(&mut self, mode: WindowMode, rect: Rect, work: Rect, side: SnapSide) {
         if mode != WindowMode::Expanded {
             self.floating = Some(Anchor::snapped(rect, work, side));
@@ -158,12 +194,7 @@ impl Placement {
         {
             self.floating = Some(Anchor::at(current, work));
         }
-        let (w, h) = match next {
-            WindowMode::Collapsed => COLLAPSED_SIZE,
-            WindowMode::Compact => COMPACT_SIZE,
-            WindowMode::Expanded => EXPANDED_SIZE,
-        };
-        let (width, height) = (scaled(w, scale), scaled(h, scale));
+        let (width, height) = mode_size(next, scale);
         let margin = scaled(EDGE_MARGIN_LOGICAL, scale);
         let (x, y, axis_margin) = if next == WindowMode::Expanded {
             (
@@ -206,7 +237,7 @@ pub fn apply_rect(window: &WebviewWindow, rect: Rect) -> tauri::Result<()> {
     window.set_position(PhysicalPosition::new(rect.x, rect.y))
 }
 
-fn monitor_work_and_rect(window: &WebviewWindow) -> Result<(Rect, Rect, f64), String> {
+fn monitor_work_area(window: &WebviewWindow) -> Result<(Rect, f64), String> {
     let monitor = match window.current_monitor() {
         Ok(Some(current)) => current,
         _ => window
@@ -221,15 +252,25 @@ fn monitor_work_and_rect(window: &WebviewWindow) -> Result<(Rect, Rect, f64), St
         width: work.size.width,
         height: work.size.height,
     };
+    Ok((work, monitor.scale_factor()))
+}
+
+fn window_rect(window: &WebviewWindow) -> Result<Rect, String> {
     let pos = window.outer_position().map_err(|e| e.to_string())?;
     let size = window.outer_size().map_err(|e| e.to_string())?;
-    let current = Rect {
+    Ok(Rect {
         x: pos.x,
         y: pos.y,
         width: size.width,
         height: size.height,
-    };
-    Ok((work, current, monitor.scale_factor()))
+    })
+}
+
+pub fn place_at_startup(window: &WebviewWindow, mode: WindowMode) -> Result<Placement, String> {
+    let (work, scale) = monitor_work_area(window)?;
+    let (placement, initial) = Placement::at_startup(mode, work, scale);
+    apply_rect(window, initial).map_err(|e| e.to_string())?;
+    Ok(placement)
 }
 
 pub fn snap_to_sides(
@@ -237,7 +278,8 @@ pub fn snap_to_sides(
     placement: &mut Placement,
     mode: WindowMode,
 ) -> Result<Option<SnapSide>, String> {
-    let (work, current, scale) = monitor_work_and_rect(window)?;
+    let (work, scale) = monitor_work_area(window)?;
+    let current = window_rect(window)?;
     if let Some((snapped, side)) = snap_rect_to_sides(current, work, scale) {
         if snapped != current {
             window
@@ -274,7 +316,8 @@ pub fn apply_mode(
     target: WindowMode,
     bring_to_front: bool,
 ) -> Result<Rect, String> {
-    let (work, original, scale) = monitor_work_and_rect(window)?;
+    let (work, scale) = monitor_work_area(window)?;
+    let original = window_rect(window)?;
     let dest = placement.transition(previous, target, original, work, scale);
     let apply = || -> tauri::Result<()> {
         apply_rect(window, dest)?;
@@ -304,6 +347,31 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn startup_centers_each_saved_mode_on_the_right_of_the_work_area() {
+        let area = rect(-1840, -120, 1760, 960);
+        let pill = rect(-390, 326, 310, 68);
+        for (mode, expected) in [
+            (Collapsed, pill),
+            (Compact, rect(-560, 50, 480, 620)),
+            (Expanded, rect(-1200, -25, 1120, 770)),
+        ] {
+            let (mut placement, initial) = Placement::at_startup(mode, area, 1.25);
+            assert_eq!(initial, expected);
+            if mode == Expanded {
+                assert_eq!(
+                    placement.transition(mode, Collapsed, initial, area, 1.25),
+                    pill
+                );
+            }
+        }
+        let small = rect(100, 50, 320, 240);
+        assert_eq!(
+            Placement::at_startup(Expanded, small, 1.0).1,
+            rect(100, 50, 896, 616)
+        );
     }
 
     #[test]

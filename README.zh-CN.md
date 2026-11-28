@@ -26,11 +26,7 @@
 ## 界面预览
 
 <p align="center">
-  <img src="./assets/preview-dark.jpg" width="100%" alt="FoldNote 极简深色放大双栏编辑态" />
-</p>
-
-<p align="center">
-  <img src="./assets/preview-light.jpg" width="100%" alt="FoldNote 极简浅色折叠胶囊与小卡片态" />
+  <img src="./assets/preview.png" width="100%" alt="FoldNote 浮动笔记卡片与 Markdown 分栏编辑界面" />
 </p>
 
 ---
