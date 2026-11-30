@@ -6,7 +6,7 @@ interface ToastBarProps {
 
 export function ToastBar({ message, undoable, onUndo }: ToastBarProps) {
   return (
-    <div className="absolute top-[46px] left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+    <div role="status" className="fn-toast relative self-center max-w-[95%] my-1 shrink-0 z-40">
       <div
         className="flex items-center gap-2.5 px-3 py-1.5 rounded-full text-[11.5px] whitespace-nowrap"
         style={{
@@ -16,7 +16,7 @@ export function ToastBar({ message, undoable, onUndo }: ToastBarProps) {
           boxShadow: "var(--pill-shadow)",
         }}
       >
-        <span>{message}</span>
+        <span className="truncate" title={message}>{message}</span>
         {undoable && onUndo && (
           <button
             type="button"

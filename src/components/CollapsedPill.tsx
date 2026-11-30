@@ -5,6 +5,7 @@ import { getPreviewLine } from "../lib/markdown";
 interface CollapsedPillProps {
   content: string;
   autoPaste: boolean;
+  miniCapsule: boolean;
   flashCapture: boolean;
   onExpand: () => void;
   onToggleAutoPaste: () => void;
@@ -14,6 +15,7 @@ interface CollapsedPillProps {
 export function CollapsedPill({
   content,
   autoPaste,
+  miniCapsule,
   flashCapture,
   onExpand,
   onToggleAutoPaste,
@@ -24,6 +26,7 @@ export function CollapsedPill({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    if (miniCapsule) e.currentTarget.setPointerCapture(e.pointerId);
     pointerOriginRef.current = { x: e.clientX, y: e.clientY };
     didDragRef.current = false;
   };
@@ -36,7 +39,7 @@ export function CollapsedPill({
     }
     const dx = Math.abs(e.clientX - pointerOriginRef.current.x);
     const dy = Math.abs(e.clientY - pointerOriginRef.current.y);
-    if (dx >= 4 || dy >= 4) {
+    if (Math.hypot(dx, dy) >= 4) {
       didDragRef.current = true;
       pointerOriginRef.current = null;
       onStartDrag();
@@ -62,14 +65,17 @@ export function CollapsedPill({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={() => { pointerOriginRef.current = null; }}
+        onContextMenu={miniCapsule ? e => { e.preventDefault(); onToggleAutoPaste(); } : undefined}
+        aria-label={miniCapsule ? `${summary} · ${autoPaste ? "Auto" : "Manual"} · Expand` : undefined}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
             onExpand();
           }
         }}
-        title="单击展开 · 拖动移动位置"
-        className={`w-full h-full rounded-full px-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+        title={miniCapsule ? `${summary}\n点击圆点切换自动/手动 · 单击展开 · 拖动吸边` : "单击展开 · 拖动移动位置"}
+        className={`w-full h-full rounded-full flex items-center ${miniCapsule ? "px-1.5 justify-center gap-1.5" : "px-2.5 justify-between gap-2"} cursor-pointer transition-colors ${
           flashCapture ? "fn-flash" : ""
         }`}
         style={{
@@ -79,6 +85,35 @@ export function CollapsedPill({
           backdropFilter: "blur(20px)",
         }}
       >
+        {miniCapsule ? <>
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleAutoPaste();
+            }}
+            aria-label={
+              autoPaste
+                ? "Auto-paste enabled, click to switch to manual"
+                : "Manual paste mode, click to enable auto-paste"
+            }
+            aria-pressed={autoPaste}
+            title={
+              autoPaste
+                ? "自动粘贴已开启（点击切换手动）"
+                : "手动模式（点击开启自动粘贴）"
+            }
+            className="w-[20px] h-[20px] rounded-full inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+          >
+            <span className="fn-dot relative" data-live={autoPaste}>
+              {autoPaste && <i className="fn-live-ring absolute inset-0 rounded-full bg-[var(--live-dot)]"/>}
+            </span>
+          </button>
+          <span className="h-2.5 w-px bg-[var(--border-strong)] shrink-0"/>
+          <Maximize2 size={11.5} strokeWidth={1.65} className="text-[var(--text-secondary)] shrink-0"/>
+        </> : <>
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <button
             type="button"
@@ -142,6 +177,7 @@ export function CollapsedPill({
         >
           <Maximize2 size={12.5} strokeWidth={1.65} />
         </button>
+        </>}
       </div>
     </div>
   );

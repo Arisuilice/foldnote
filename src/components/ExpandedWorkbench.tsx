@@ -1,63 +1,32 @@
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 import {
-  Archive,
-  BookmarkCheck,
-  Check,
   ClipboardPaste,
-  History,
   Minimize2,
   Minus,
-  Moon,
-  Sun,
+  Settings,
 } from "lucide-react";
-import type {
-  ArchiveItem,
-  ExpandedLayout,
-  HistoryItem,
-  ThemeMode,
-} from "../types";
+import type { ExpandedLayout } from "../types";
 import { MarkdownView } from "./MarkdownView";
-import { HistoryPopover } from "./HistoryPopover";
-import { ArchivePopover } from "./ArchivePopover";
-import { ToastBar } from "./ToastBar";
 import { useSplitScroll } from "../lib/useSplitScroll";
 import { useSplitSelection } from "../lib/useSplitSelection";
 
 interface ExpandedWorkbenchProps {
   content: string;
   autoPaste: boolean;
-  theme: ThemeMode;
   layout: ExpandedLayout;
-  history: HistoryItem[];
-  archives: ArchiveItem[];
-  showHistory: boolean;
-  showArchive: boolean;
-  isCurrentArchived: boolean;
+  settingsOpen: boolean;
+  archiveStrip: ReactNode;
+  overlays: ReactNode;
+  dock: ReactNode;
   flashCapture: boolean;
-  feedbackAction: "copy" | "cut" | "archive" | null;
-  toast: { message: string; undoable?: boolean } | null;
   onChangeContent: (value: string) => void;
   onToggleTask: (taskIndex: number) => void;
   onChangeLayout: (layout: ExpandedLayout) => void;
   onToggleAutoPaste: () => void;
   onManualPaste: () => void;
-  onToggleTheme: () => void;
+  onToggleSettings: () => void;
   onShrinkToCompact: () => void;
   onCollapse: () => void;
-  onArchiveCurrent: () => void;
-  onArchiveText: (content: string) => void;
-  onCopy: () => void;
-  onCut: () => void;
-  onToggleHistory: () => void;
-  onSelectHistory: (id: string) => void;
-  onClearHistory: () => void;
-  onCloseHistory: () => void;
-  onToggleArchive: () => void;
-  onSelectArchive: (id: string) => void;
-  onCopyArchive: (id: string) => void;
-  onDeleteArchive: (id: string) => void;
-  onCloseArchive: () => void;
-  onUndo: () => void;
   onStartDrag: () => void;
 }
 
@@ -70,38 +39,20 @@ const LAYOUT_TABS: { id: ExpandedLayout; label: string }[] = [
 export function ExpandedWorkbench({
   content,
   autoPaste,
-  theme,
   layout,
-  history,
-  archives,
-  showHistory,
-  showArchive,
-  isCurrentArchived,
+  settingsOpen,
+  archiveStrip,
+  overlays,
+  dock,
   flashCapture,
-  feedbackAction,
-  toast,
   onChangeContent,
   onToggleTask,
   onChangeLayout,
   onToggleAutoPaste,
   onManualPaste,
-  onToggleTheme,
+  onToggleSettings,
   onShrinkToCompact,
   onCollapse,
-  onArchiveCurrent,
-  onArchiveText,
-  onCopy,
-  onCut,
-  onToggleHistory,
-  onSelectHistory,
-  onClearHistory,
-  onCloseHistory,
-  onToggleArchive,
-  onSelectArchive,
-  onCopyArchive,
-  onDeleteArchive,
-  onCloseArchive,
-  onUndo,
   onStartDrag,
 }: ExpandedWorkbenchProps) {
   const { textareaRef, previewRef, scrollFollower } = useSplitScroll(layout, content);
@@ -168,10 +119,6 @@ export function ExpandedWorkbench({
   return (
     <div
       className="w-full h-full p-[8px] box-border"
-      onClick={() => {
-        if (showHistory) onCloseHistory();
-        if (showArchive) onCloseArchive();
-      }}
     >
       <div
         className={`relative w-full h-full rounded-[14px] flex flex-col overflow-hidden ${
@@ -257,20 +204,19 @@ export function ExpandedWorkbench({
             })}
           </div>
 
-          {/* Right: Theme, Shrink to Mini Card, Collapse */}
+          {/* Right: Settings, Shrink to Mini Card, Collapse */}
           <div className="flex items-center justify-end gap-1">
             <button
               type="button"
-              onClick={onToggleTheme}
-              title={theme === "dark" ? "切换极简浅色" : "切换极简深色"}
+              data-popover-trigger
+              aria-expanded={settingsOpen}
+              aria-label="Settings"
+              onClick={onToggleSettings}
+              title="Settings / 设置"
               className="w-[28px] h-[28px] rounded-[7px] inline-flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
               style={{ color: "var(--text-secondary)" }}
             >
-              {theme === "dark" ? (
-                <Sun size={14} strokeWidth={1.6} />
-              ) : (
-                <Moon size={14} strokeWidth={1.6} />
-              )}
+              <Settings size={14} strokeWidth={1.6} />
             </button>
 
             <button
@@ -295,14 +241,8 @@ export function ExpandedWorkbench({
           </div>
         </div>
 
-        {/* Ephemeral Toast */}
-        {toast && (
-          <ToastBar
-            message={toast.message}
-            undoable={toast.undoable}
-            onUndo={onUndo}
-          />
-        )}
+        {archiveStrip}
+        {overlays}
 
         {/* Main Workspace */}
         <div className="flex-1 min-h-0 flex">
@@ -347,170 +287,7 @@ export function ExpandedWorkbench({
           )}
         </div>
 
-        {/* History Popover */}
-        {showHistory && (
-          <HistoryPopover
-            items={history}
-            onSelect={onSelectHistory}
-            onArchive={onArchiveText}
-            onClear={onClearHistory}
-            onClose={onCloseHistory}
-          />
-        )}
-
-        {/* Archive Popover */}
-        {showArchive && (
-          <ArchivePopover
-            items={archives}
-            canArchiveCurrent={Boolean(content.trim())}
-            onArchiveCurrent={onArchiveCurrent}
-            onSelect={onSelectArchive}
-            onCopy={onCopyArchive}
-            onDelete={onDeleteArchive}
-            onClose={onCloseArchive}
-          />
-        )}
-
-        {/* Minimal 46px Bottom Bar — 1:1 with Dark Expanded Mockup */}
-        <div
-          className="h-[46px] px-4 flex items-center justify-between shrink-0"
-          style={{ borderTop: "1px solid var(--border-hairline)" }}
-        >
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleHistory();
-              }}
-              title="历史快照"
-              className="w-[26px] h-[26px] rounded-[6px] inline-flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
-              style={{
-                color: showHistory
-                  ? "var(--text-primary)"
-                  : "var(--text-muted)",
-              }}
-            >
-              <History size={15} strokeWidth={1.6} />
-            </button>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleArchive();
-              }}
-              title={`归档箱 (${archives.length})`}
-              className="h-[26px] px-2 rounded-[6px] inline-flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
-              style={{
-                color: showArchive
-                  ? "var(--text-primary)"
-                  : "var(--text-muted)",
-              }}
-            >
-              <Archive size={14.5} strokeWidth={1.6} />
-              {archives.length > 0 && (
-                <span className="fn-mono text-[11px] tabular-nums">
-                  {archives.length}
-                </span>
-              )}
-            </button>
-
-            <span
-              className="h-[14px] w-[1px] mx-1"
-              style={{ backgroundColor: "var(--border-hairline)" }}
-            />
-
-            <span
-              className="fn-mono text-[12px] tabular-nums"
-              style={{ color: "var(--text-muted)" }}
-            >
-              {content.length} chars
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onShrinkToCompact}
-              className="h-[30px] px-2.5 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer hover:text-[var(--text-primary)]"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Back
-            </button>
-
-            <button
-              type="button"
-              onClick={onArchiveCurrent}
-              disabled={!content.trim()}
-              title="归档当前内容 (Ctrl+S)"
-              className="h-[30px] px-3.5 rounded-full text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:bg-[var(--bg-hover)]"
-              style={{
-                color:
-                  feedbackAction === "archive" || isCurrentArchived
-                    ? "var(--text-primary)"
-                    : "var(--text-secondary)",
-                border: "1px solid var(--border-hairline)",
-              }}
-            >
-              {feedbackAction === "archive" ? (
-                <>
-                  <Check size={12.5} strokeWidth={2} />
-                  <span>Archived</span>
-                </>
-              ) : isCurrentArchived ? (
-                <>
-                  <BookmarkCheck size={13} strokeWidth={1.7} />
-                  <span>Archive</span>
-                </>
-              ) : (
-                <span>Archive</span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onCut}
-              disabled={!content}
-              title="一键剪切并清空 (Ctrl+Shift+X)"
-              className="h-[30px] px-3.5 rounded-full text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:bg-[var(--bg-hover)]"
-              style={{
-                color: "var(--text-primary)",
-                border: "1px solid var(--border-strong)",
-              }}
-            >
-              {feedbackAction === "cut" ? (
-                <>
-                  <Check size={12.5} strokeWidth={2} />
-                  <span>Cut</span>
-                </>
-              ) : (
-                <span>Cut</span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onCopy}
-              disabled={!content}
-              title="一键复制 (Ctrl+Shift+C)"
-              className="h-[30px] px-4 rounded-full text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed hover:opacity-90"
-              style={{
-                backgroundColor: "var(--btn-primary-bg)",
-                color: "var(--btn-primary-text)",
-              }}
-            >
-              {feedbackAction === "copy" ? (
-                <>
-                  <Check size={12.5} strokeWidth={2.2} />
-                  <span>Copied</span>
-                </>
-              ) : (
-                <span>Copy</span>
-              )}
-            </button>
-          </div>
-        </div>
+        {dock}
       </div>
     </div>
   );

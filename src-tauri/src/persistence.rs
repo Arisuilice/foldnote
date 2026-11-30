@@ -6,11 +6,24 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub fn state_path() -> io::Result<PathBuf> {
+pub fn data_dir() -> io::Result<PathBuf> {
+    if let Some(path) = env::var_os("FOLDNOTE_DATA_DIR").filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(path));
+    }
     let roaming = env::var_os("APPDATA")
         .filter(|p| !p.is_empty())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "APPDATA is unavailable"))?;
-    Ok(PathBuf::from(roaming).join("foldnote").join("state.json"))
+    Ok(PathBuf::from(roaming).join("foldnote"))
+}
+
+pub fn state_path() -> io::Result<PathBuf> {
+    Ok(data_dir()?.join("state.json"))
+}
+pub fn archive_repo_dir() -> io::Result<PathBuf> {
+    Ok(data_dir()?.join("archive-repo"))
+}
+pub fn runtime_info_path() -> io::Result<PathBuf> {
+    Ok(data_dir()?.join("runtime.json"))
 }
 
 pub struct Store {
@@ -29,7 +42,7 @@ impl Store {
             })?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 let defaults = AppStateSnapshot::default();
-                save(&path, &defaults)?;
+                atomic_json(&path, &defaults)?;
                 defaults
             }
             Err(e) => return Err(e),
@@ -41,14 +54,25 @@ impl Store {
 
     pub fn commit(&mut self, next: AppStateSnapshot) -> Result<(), String> {
         if next != self.snapshot {
-            save(&self.path, &next).map_err(|e| format!("Saving {}: {e}", self.path.display()))?;
+            atomic_json(&self.path, &next)
+                .map_err(|e| format!("Saving {}: {e}", self.path.display()))?;
             self.snapshot = next;
         }
         Ok(())
     }
 }
 
-fn save(path: &Path, snapshot: &AppStateSnapshot) -> io::Result<()> {
+pub(crate) fn atomic_json(path: &Path, value: &impl serde::Serialize) -> io::Result<()> {
+    atomic_write(path, |writer| {
+        serde_json::to_writer_pretty(&mut *writer, value)?;
+        writer.write_all(b"\n")
+    })
+}
+
+pub(crate) fn atomic_write(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Missing state directory"))?;
@@ -57,8 +81,7 @@ fn save(path: &Path, snapshot: &AppStateSnapshot) -> io::Result<()> {
     let mut temp = NamedTempFile::new_in(dir)?;
     {
         let mut writer = io::BufWriter::new(&mut temp);
-        serde_json::to_writer_pretty(&mut writer, snapshot)?;
-        writer.write_all(b"\n")?;
+        write(&mut writer)?;
         writer.flush()?;
     }
     temp.as_file().sync_all()?;

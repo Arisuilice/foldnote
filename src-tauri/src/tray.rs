@@ -7,7 +7,13 @@ use tauri::{
 
 pub struct AutoPasteItem(pub CheckMenuItem<Wry>);
 
-pub fn install(app: &AppHandle, auto_paste: bool) -> Result<(), Box<dyn std::error::Error>> {
+pub struct MiniCapsuleItem(pub CheckMenuItem<Wry>);
+
+pub fn install(
+    app: &AppHandle,
+    auto_paste: bool,
+    mini_capsule: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let toggle = MenuItem::with_id(
         app,
         "toggle",
@@ -23,8 +29,16 @@ pub fn install(app: &AppHandle, auto_paste: bool) -> Result<(), Box<dyn std::err
         auto_paste,
         None::<&str>,
     )?;
+    let mini = CheckMenuItem::with_id(
+        app,
+        "mini",
+        "Mini Capsule Mode",
+        true,
+        mini_capsule,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Quit FoldNote", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &auto, &quit])?;
+    let menu = Menu::with_items(app, &[&toggle, &auto, &mini, &quit])?;
     let icon = app
         .default_window_icon()
         .ok_or("FoldNote app icon missing")?;
@@ -37,6 +51,7 @@ pub fn install(app: &AppHandle, auto_paste: bool) -> Result<(), Box<dyn std::err
             let action = match event.id.as_ref() {
                 "toggle" => commands::toggle_mode(app, true),
                 "auto" => commands::change_auto_paste(app, None).map(|_| ()),
+                "mini" => commands::change_mini_capsule(app, None).map(|_| ()),
                 "quit" => {
                     app.exit(0);
                     Ok(())
@@ -61,5 +76,6 @@ pub fn install(app: &AppHandle, auto_paste: bool) -> Result<(), Box<dyn std::err
         })
         .build(app)?;
     app.manage(AutoPasteItem(auto));
+    app.manage(MiniCapsuleItem(mini));
     Ok(())
 }

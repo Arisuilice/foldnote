@@ -1,7 +1,7 @@
 {
   "name": "foldnote",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Minimalist always-on-top Windows Markdown clipboard floating card",
   "type": "module",
   "scripts": {
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.5.0",
+    "diff": "^8.0.4",
     "lucide-react": "^0.511.0",
     "micromark-util-decode-string": "^2.0.1",
     "react": "^19.1.0",

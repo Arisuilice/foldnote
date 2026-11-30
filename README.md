@@ -44,9 +44,11 @@
 - **One-Click Copy, Cut, History & Permanent Archive**
   - Edit directly in the mini-card or expanded workbench, then **Copy**, **Cut** (copies and clears the card), or **Archive** (`Ctrl + S`) in one click.
   - Automatic 20-entry local **History** snapshots (with one-click archive rescue) and an ephemeral **Undo** toast whenever auto-paste or cut replaces content.
-  - **Permanent Archive Drawer** — Save important notes, prompts, and checklists permanently with search filtering, one-click restore, direct copy, and delete.
+  - **Git-versioned archives** — Open an archive to link it to the editor. The strip shows its version, short commit hash, and any uncommitted edits. Press `Ctrl + S` to commit immediately, or choose **Commit** in the strip to enter a message. **Save as New** starts a separate archive. **Detach** keeps the text as a scratch note.
+  - **Git Versions** shows the commit timeline and numbered line diffs. **Load in Editor** opens an old version as a draft. **Rollback** adds a revert commit and preserves the full timeline. FoldNote uses a local revision store when Git is unavailable.
+  - **Clear** empties and detaches the card while preserving the clipboard. Click **Undo** in the toast or recover the text from History.
 - **Pure Minimalist Monochrome Design**
-  - Matte dark mode by default (`#111111` surface, `#262626` hairline dividers, `#F5F5F5` typography) with an instant switch to pure white light mode.
+  - Matte dark mode by default (`#111111` surface, `#262626` hairline dividers, `#F5F5F5` typography) with a pure white light mode. Open the header **Settings** gear to choose a theme, enable **Launch at Startup**, or choose **Mini Capsule**. The 68 × 28 px mini pill lets you click the status dot (or right-click) to toggle Auto / Manual, click to expand, and drag to snap to an edge. Settings also shows local IPC and Git status and can copy a CLI command.
 - **Native Desktop Ergonomics**
   - Global shortcut (`Alt + Shift + Space`), native System Tray menu, DPI-aware multi-monitor bounds clamping, and atomic local persistence at `%APPDATA%\foldnote\state.json`.
 
@@ -59,12 +61,13 @@
 | `Alt + Shift + Space` | Global (OS-wide) | Toggle expand / collapse from anywhere |
 | `Ctrl + E` | In-window | Toggle between Compact Card and Expanded Editor |
 | `Ctrl + 1` / `2` / `3` | Expanded Editor | Switch `Edit` / `Split` / `Preview` layout |
-| `Ctrl + S` | In-window | One-click **Archive** current Markdown note |
+| `Ctrl + S` | In-window | Archive a scratch note or commit the linked archive |
 | `Ctrl + Shift + C` | In-window | One-click **Copy** entire Markdown note |
 | `Ctrl + Shift + X` | In-window | One-click **Cut** entire Markdown note and clear card |
+| `Ctrl + Shift + Backspace` / `Ctrl + Shift + Delete` | In-window | Clear the card with Undo |
 | `Ctrl + V` | Preview mode | Manual paste from system clipboard |
 | `Ctrl + B` / `I` / `K` | Editor | Wrap selection with `**bold**`, `*italic*`, or `` `code` `` |
-| `Esc` | In-window | Exit inline edit → shrink to Compact Card → collapse to Pill |
+| `Esc` | In-window | Dismiss the open panel → exit inline edit → shrink to Compact Card → collapse to Pill |
 
 ---
 
@@ -96,6 +99,26 @@ The standalone native executable will be generated at:
 src-tauri/target/release/foldnote.exe
 ```
 
+### Install the CLI and agent skill
+
+From the repository root in PowerShell, run:
+
+```powershell
+.\scripts\install-cli-and-skill.ps1
+```
+
+The installer builds the release CLI, copies it to `%LOCALAPPDATA%\FoldNote\bin`, adds that directory to your user PATH, and installs the [FoldNote skill](./skills/foldnote/SKILL.md) in both `~/.agents/skills/foldnote` and `~/.codex/skills/foldnote`. Use `-SkipBuild` to install an existing release or debug binary. The skill lets agents deliver a Markdown report or checklist directly to the card.
+
+| Command | Example |
+| --- | --- |
+| Write a UTF-8 file and open the running card | `foldnote-cli write --file report.md --title "Task report" --archive --open compact --json` |
+| Read or clear the current note | `foldnote-cli read --json` · `foldnote-cli clear --json` |
+| Find and update an archive | `foldnote-cli archive list --json` · `foldnote-cli archive save --id ID --file report.md --message "Update findings" --json` |
+| Inspect and revert revisions | `foldnote-cli archive log ID` · `foldnote-cli archive diff ID HASH` · `foldnote-cli archive rollback ID HASH` |
+| Open the interactive terminal dashboard | `foldnote-cli ui` |
+
+With the desktop app running, CLI writes reach the card over local IPC and offer Undo. With the app closed, the CLI writes to the same local notebook. JSON output reports `live` so scripts can tell which occurred.
+
 ### Run Tests & Checks
 
 ```bash
@@ -120,7 +143,7 @@ foldnote/
 │   │   ├── ExpandedWorkbench.tsx # 50/50 split-view focus editor
 │   │   ├── MarkdownView.tsx    # GFM renderer with interactive task checkboxes
 │   │   ├── HistoryPopover.tsx  # 20-item local snapshot drawer (with archive action)
-│   │   ├── ArchivePopover.tsx  # Permanent archive drawer (filter, restore, copy, delete)
+│   │   ├── ArchivePopover.tsx  # Linked archives, revision timeline and diff
 │   │   └── ToastBar.tsx        # Minimal undoable status toast
 │   ├── lib/
 │   │   ├── ipc.ts              # Typed Tauri v2 IPC bridge + browser mock fallback
@@ -131,7 +154,7 @@ foldnote/
 ├── src-tauri/                  # Tauri v2 native Windows Rust backend
 │   ├── src/
 │   │   ├── clipboard.rs        # Win32 AddClipboardFormatListener + self-write guard
-│   │   ├── commands.rs         # 12 Tauri IPC commands & rollback-safe mutations
+│   │   ├── commands.rs         # Tauri IPC commands & rollback-safe mutations
 │   │   ├── persistence.rs      # Atomic JSON state store (%APPDATA%\foldnote)
 │   │   ├── state.rs            # Snapshot state, history deduplication & previews
 │   │   ├── tray.rs             # System tray icon & menu handlers

@@ -2,6 +2,7 @@ use crate::state::WindowMode;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 const COLLAPSED_SIZE: (u32, u32) = (248, 54);
+const MINI_COLLAPSED_SIZE: (u32, u32) = (84, 44);
 const COMPACT_SIZE: (u32, u32) = (384, 496);
 const EXPANDED_SIZE: (u32, u32) = (896, 616);
 const EDGE_MARGIN_LOGICAL: u32 = 8;
@@ -74,8 +75,9 @@ fn scaled(logical: u32, scale: f64) -> u32 {
     (f64::from(logical) * scale).round() as u32
 }
 
-fn mode_size(mode: WindowMode, scale: f64) -> (u32, u32) {
+fn mode_size(mode: WindowMode, mini_capsule: bool, scale: f64) -> (u32, u32) {
     let (width, height) = match mode {
+        WindowMode::Collapsed if mini_capsule => MINI_COLLAPSED_SIZE,
         WindowMode::Collapsed => COLLAPSED_SIZE,
         WindowMode::Compact => COMPACT_SIZE,
         WindowMode::Expanded => EXPANDED_SIZE,
@@ -139,9 +141,9 @@ pub fn snap_rect_to_sides(rect: Rect, work: Rect, scale: f64) -> Option<(Rect, S
 }
 
 impl Placement {
-    fn at_startup(mode: WindowMode, work: Rect, scale: f64) -> (Self, Rect) {
+    fn at_startup(mode: WindowMode, work: Rect, mini_capsule: bool, scale: f64) -> (Self, Rect) {
         let right_centered = |mode| {
-            let (width, height) = mode_size(mode, scale);
+            let (width, height) = mode_size(mode, mini_capsule, scale);
             Rect {
                 x: work
                     .x
@@ -186,6 +188,7 @@ impl Placement {
         next: WindowMode,
         current: Rect,
         work: Rect,
+        mini_capsule: bool,
         scale: f64,
     ) -> Rect {
         // Read the native position at transition time so native drags require no move-event bookkeeping.
@@ -194,7 +197,7 @@ impl Placement {
         {
             self.floating = Some(Anchor::at(current, work));
         }
-        let (width, height) = mode_size(next, scale);
+        let (width, height) = mode_size(next, mini_capsule, scale);
         let margin = scaled(EDGE_MARGIN_LOGICAL, scale);
         let (x, y, axis_margin) = if next == WindowMode::Expanded {
             (
@@ -266,9 +269,13 @@ fn window_rect(window: &WebviewWindow) -> Result<Rect, String> {
     })
 }
 
-pub fn place_at_startup(window: &WebviewWindow, mode: WindowMode) -> Result<Placement, String> {
+pub fn place_at_startup(
+    window: &WebviewWindow,
+    mode: WindowMode,
+    mini_capsule: bool,
+) -> Result<Placement, String> {
     let (work, scale) = monitor_work_area(window)?;
-    let (placement, initial) = Placement::at_startup(mode, work, scale);
+    let (placement, initial) = Placement::at_startup(mode, work, mini_capsule, scale);
     apply_rect(window, initial).map_err(|e| e.to_string())?;
     Ok(placement)
 }
@@ -314,15 +321,18 @@ pub fn apply_mode(
     placement: &mut Placement,
     previous: WindowMode,
     target: WindowMode,
+    mini_capsule: bool,
     bring_to_front: bool,
 ) -> Result<Rect, String> {
     let (work, scale) = monitor_work_area(window)?;
     let original = window_rect(window)?;
-    let dest = placement.transition(previous, target, original, work, scale);
+    let dest = placement.transition(previous, target, original, work, mini_capsule, scale);
     let apply = || -> tauri::Result<()> {
         apply_rect(window, dest)?;
         if bring_to_front || target != WindowMode::Collapsed {
             window.show()?;
+        }
+        if bring_to_front {
             window.set_focus()?;
         }
         Ok(())
@@ -333,6 +343,21 @@ pub fn apply_mode(
         return Err(e.to_string());
     }
     Ok(original)
+}
+
+pub fn apply_collapsed_size(
+    window: &WebviewWindow,
+    placement: &mut Placement,
+    mini_capsule: bool,
+) -> Result<Rect, String> {
+    apply_mode(
+        window,
+        placement,
+        WindowMode::Collapsed,
+        WindowMode::Collapsed,
+        mini_capsule,
+        false,
+    )
 }
 
 #[cfg(test)]
@@ -358,18 +383,18 @@ mod tests {
             (Compact, rect(-560, 50, 480, 620)),
             (Expanded, rect(-1200, -25, 1120, 770)),
         ] {
-            let (mut placement, initial) = Placement::at_startup(mode, area, 1.25);
+            let (mut placement, initial) = Placement::at_startup(mode, area, false, 1.25);
             assert_eq!(initial, expected);
             if mode == Expanded {
                 assert_eq!(
-                    placement.transition(mode, Collapsed, initial, area, 1.25),
+                    placement.transition(mode, Collapsed, initial, area, false, 1.25),
                     pill
                 );
             }
         }
         let small = rect(100, 50, 320, 240);
         assert_eq!(
-            Placement::at_startup(Expanded, small, 1.0).1,
+            Placement::at_startup(Expanded, small, false, 1.0).1,
             rect(100, 50, 896, 616)
         );
     }
@@ -379,11 +404,11 @@ mod tests {
         let area = rect(0, 32, 1920, 1048);
         let mut p = Placement::default();
         let left = rect(80, 75, 248, 54);
-        let compact = p.transition(Collapsed, Compact, left, area, 1.0);
+        let compact = p.transition(Collapsed, Compact, left, area, false, 1.0);
         assert_eq!(compact, rect(80, 75, 384, 496));
         let dragged = rect(1490, 300, 384, 496);
         assert_eq!(
-            p.transition(Compact, Collapsed, dragged, area, 1.0),
+            p.transition(Compact, Collapsed, dragged, area, false, 1.0),
             rect(1626, 300, 248, 54)
         );
     }
@@ -393,12 +418,15 @@ mod tests {
         let area = rect(-1920, -200, 1920, 1040);
         let pill = rect(-358, -50, 248, 54);
         let mut p = Placement::default();
-        let expanded = p.transition(Collapsed, Expanded, pill, area, 1.0);
+        let expanded = p.transition(Collapsed, Expanded, pill, area, false, 1.0);
         assert_eq!(expanded, rect(-1408, 12, 896, 616));
         let dragged = rect(-1800, -170, expanded.width, expanded.height);
-        let compact = p.transition(Expanded, Compact, dragged, area, 1.0);
+        let compact = p.transition(Expanded, Compact, dragged, area, false, 1.0);
         assert_eq!(compact, rect(-494, -50, 384, 496));
-        assert_eq!(p.transition(Compact, Collapsed, compact, area, 1.0), pill);
+        assert_eq!(
+            p.transition(Compact, Collapsed, compact, area, false, 1.0),
+            pill
+        );
     }
 
     #[test]
@@ -406,11 +434,11 @@ mod tests {
         let area = rect(-1600, 60, 1600, 940);
         let mut p = Placement::default();
         let outside = rect(-190, 970, 310, 68);
-        let compact = p.transition(Collapsed, Compact, outside, area, 1.25);
+        let compact = p.transition(Collapsed, Compact, outside, area, false, 1.25);
         assert_eq!(compact, rect(-490, 370, 480, 620));
         let outside = rect(-1800, 0, 480, 620);
         assert_eq!(
-            p.transition(Compact, Collapsed, outside, area, 1.25),
+            p.transition(Compact, Collapsed, outside, area, false, 1.25),
             rect(-1590, 70, 310, 68)
         );
     }
@@ -424,6 +452,7 @@ mod tests {
             Expanded,
             rect(-280, 25, 248, 54),
             area,
+            false,
             1.0,
         );
         assert_eq!(target, rect(-300, 10, 896, 616));
@@ -450,12 +479,34 @@ mod tests {
         // Docked side stays flush across Collapsed -> Compact -> Expanded -> Collapsed.
         let mut p = Placement::default();
         p.record_snap(Collapsed, snapped_right, area, side_right);
-        let compact = p.transition(Collapsed, Compact, snapped_right, area, 1.0);
+        let compact = p.transition(Collapsed, Compact, snapped_right, area, false, 1.0);
         assert_eq!(compact, rect(1536, 240, 384, 496));
-        let expanded = p.transition(Compact, Expanded, compact, area, 1.0);
+        let expanded = p.transition(Compact, Expanded, compact, area, false, 1.0);
         assert_eq!(expanded, rect(512, 212, 896, 616));
-        let collapsed_again = p.transition(Expanded, Collapsed, expanded, area, 1.0);
+        let collapsed_again = p.transition(Expanded, Collapsed, expanded, area, false, 1.0);
         assert_eq!(collapsed_again, snapped_right);
+    }
+
+    #[test]
+    fn mini_capsule_preserves_both_docked_edges_through_resize_and_transitions() {
+        let area = rect(-100, 0, 1000, 800);
+        let (_, startup) = Placement::at_startup(Collapsed, area, true, 1.5);
+        assert_eq!(startup, rect(774, 367, 126, 66));
+        for (x, side) in [(-85, SnapSide::Left), (803, SnapSide::Right)] {
+            let (mini, snapped) = snap_rect_to_sides(rect(x, 80, 84, 44), area, 1.0).unwrap();
+            assert_eq!(snapped, side);
+            let mut p = Placement::default();
+            p.record_snap(Collapsed, mini, area, side);
+            let normal = p.transition(Collapsed, Collapsed, mini, area, false, 1.0);
+            assert_eq!(normal.x, if side == SnapSide::Left { -100 } else { 652 });
+            let compact = p.transition(Collapsed, Compact, normal, area, true, 1.0);
+            let expanded = p.transition(Compact, Expanded, compact, area, true, 1.0);
+            let compact = p.transition(Expanded, Compact, expanded, area, true, 1.0);
+            assert_eq!(
+                p.transition(Compact, Collapsed, compact, area, true, 1.0),
+                mini
+            );
+        }
     }
 
     #[test]

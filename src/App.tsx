@@ -1,631 +1,563 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AppStateSnapshot,
+  ClipboardCapturedEvent,
   ExpandedLayout,
   ThemeMode,
   WindowMode,
 } from "./types";
-import {
-  archiveNote,
-  clearHistory,
-  copyArchiveItem,
-  copyToClipboard,
-  cutToClipboard,
-  deleteArchiveItem,
-  getAppState,
-  pasteFromClipboard,
-  restoreArchiveItem,
-  restoreHistoryItem,
-  saveContent,
-  setAlwaysOnTop,
-  setAutoPaste,
-  setTheme,
-  setWindowMode,
-  startWindowDrag,
-  subscribeBackendEvents,
-} from "./lib/ipc";
+import * as ipc from "./lib/ipc";
 import { toggleTaskCheckbox } from "./lib/markdown";
+import { ActiveArchiveStrip } from "./components/ActiveArchiveStrip";
+import { ArchivePopover } from "./components/ArchivePopover";
 import { CollapsedPill } from "./components/CollapsedPill";
 import { CompactCard } from "./components/CompactCard";
 import { ExpandedWorkbench } from "./components/ExpandedWorkbench";
+import { HistoryPopover } from "./components/HistoryPopover";
+import { NoteDock, type FeedbackAction, type Panel } from "./components/NoteDock";
+import { SettingsPopover } from "./components/SettingsPopover";
+import { ToastBar } from "./components/ToastBar";
+
+const initialState: AppStateSnapshot = {
+  content: "",
+  mode: "collapsed",
+  autoPaste: true,
+  alwaysOnTop: true,
+  theme: "dark",
+  history: [],
+  archives: [],
+  activeArchiveId: null,
+  launchAtStartup: false,
+  miniCapsule: false,
+};
 
 export default function App() {
-  const [state, setState] = useState<AppStateSnapshot>({
-    content: "",
-    mode: "collapsed",
-    autoPaste: true,
-    alwaysOnTop: true,
-    theme: "dark",
-    history: [],
-    archives: [],
-  });
+  const [state, setState] = useState(initialState);
   const [ready, setReady] = useState(false);
-  const [compactSubMode, setCompactSubMode] = useState<"preview" | "edit">(
-    "preview"
-  );
+  const [compactSubMode, setCompactSubMode] = useState<"preview" | "edit">("preview");
   const [expandedLayout, setExpandedLayout] = useState<ExpandedLayout>("split");
-  const [showHistory, setShowHistory] = useState(false);
-  const [showArchive, setShowArchive] = useState(false);
-  const [flashCapture, setFlashCapture] = useState(false);
-  const [feedbackAction, setFeedbackAction] = useState<
-    "copy" | "cut" | "archive" | null
-  >(null);
-  const [toast, setToast] = useState<{
-    message: string;
-    undoable?: boolean;
-  } | null>(null);
-
+  const [panel, setPanel] = useState<Panel>(null);
+  const [initialHistoryId, setInitialHistoryId] = useState<string | null>(null);
+  const [flash, setFlash] = useState(false);
+  const [feedback, setFeedback] = useState<FeedbackAction | null>(null);
+  const [toast, setToast] = useState<{ message: string; undoable: boolean } | null>(null);
   const undoContentRef = useRef<string | null>(null);
-  const saveTimerRef = useRef<number | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
-  const feedbackTimerRef = useRef<number | null>(null);
-  const flashTimerRef = useRef<number | null>(null);
-  const contentRef = useRef(state.content);
-  contentRef.current = state.content;
+  const saveTimer = useRef<number | undefined>(undefined);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const flashTimer = useRef<number | undefined>(undefined);
+  const feedbackTimer = useRef<number | undefined>(undefined);
+  const trigger = useRef<HTMLElement | null>(null);
 
-  const triggerToast = useCallback((message: string, undoable = false) => {
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+  // A draft stays visible across metadata events. Serialize its write ahead of actions
+  // such as Clear, whose Rust command snapshots the previously persisted content.
+  const draft = useRef<{ text: string; serial: number } | null>(null);
+  const serial = useRef(0);
+  const savedSerial = useRef(0);
+  const externalChange = useRef(0);
+  const queue = useRef(Promise.resolve());
+  const localAction = useRef(false);
+  const backendText = useRef("");
+
+  const notify = useCallback((message: string, undoable = false) => {
+    window.clearTimeout(toastTimer.current);
     setToast({ message, undoable });
-    toastTimerRef.current = window.setTimeout(() => {
-      setToast(null);
-    }, 3000);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
   const triggerFlash = useCallback(() => {
-    if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
-    setFlashCapture(true);
-    flashTimerRef.current = window.setTimeout(() => {
-      setFlashCapture(false);
-    }, 900);
+    window.clearTimeout(flashTimer.current);
+    setFlash(true);
+    flashTimer.current = window.setTimeout(() => setFlash(false), 900);
   }, []);
 
-  const triggerFeedback = useCallback((kind: "copy" | "cut" | "archive") => {
-    if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
-    setFeedbackAction(kind);
-    feedbackTimerRef.current = window.setTimeout(() => {
-      setFeedbackAction(null);
-    }, 1150);
-  }, []);
-
-  const flushPendingSave = useCallback(async () => {
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-      await saveContent(contentRef.current).catch(() => {});
-    }
-  }, []);
-
-  // Hydrate state + subscribe to Rust backend events
-  useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | null = null;
-
-    getAppState()
-      .then((snapshot) => {
-        if (!active) return;
-        setState(snapshot);
-        setReady(true);
-      })
-      .catch(() => {
-        if (active) setReady(true);
-      });
-
-    subscribeBackendEvents({
-      onClipboardCaptured: (evt) => {
-        if (!active) return;
-        if (saveTimerRef.current) {
-          window.clearTimeout(saveTimerRef.current);
-          saveTimerRef.current = null;
-        }
-        undoContentRef.current = evt.previousContent;
-        setState((prev) => ({
-          ...prev,
-          content: evt.content,
-          history: evt.historyItem
-            ? [
-                evt.historyItem,
-                ...prev.history.filter((h) => h.id !== evt.historyItem?.id),
-              ].slice(0, 20)
-            : prev.history,
-        }));
-        triggerFlash();
-        triggerToast("Captured from clipboard", Boolean(evt.previousContent));
-      },
-      onWindowModeChanged: ({ mode }) => {
-        if (!active) return;
-        setState((prev) => ({ ...prev, mode }));
-        setShowHistory(false);
-        setShowArchive(false);
-        if (mode === "collapsed") {
-          setCompactSubMode("preview");
-        }
-      },
-      onStateUpdated: (snapshot) => {
-        if (!active) return;
-        setState(snapshot);
-      },
-    }).then((fn) => {
-      if (active) {
-        unlisten = fn;
-      } else {
-        fn();
-      }
-    });
-
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, [triggerFlash, triggerToast]);
-
-  // Flush debounced edits immediately when the window loses focus (before auto-collapse)
-  useEffect(() => {
-    const onBlur = () => {
-      flushPendingSave();
-    };
-    window.addEventListener("blur", onBlur);
-    return () => window.removeEventListener("blur", onBlur);
-  }, [flushPendingSave]);
-
-  const handleModeChange = useCallback(
-    async (nextMode: WindowMode) => {
-      await flushPendingSave();
-      setShowHistory(false);
-      setShowArchive(false);
-      if (nextMode === "collapsed") {
-        setCompactSubMode("preview");
-      }
-      setState((prev) => ({ ...prev, mode: nextMode }));
-      try {
-        const confirmed = await setWindowMode(nextMode);
-        setState((prev) => ({ ...prev, mode: confirmed }));
-      } catch {
-        // Keep optimistic state if in browser fallback
-      }
-    },
-    [flushPendingSave]
-  );
-
-  const handleChangeContent = useCallback((nextContent: string) => {
-    setState((prev) => ({ ...prev, content: nextContent }));
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      saveTimerRef.current = null;
-      saveContent(nextContent).catch(() => {});
-    }, 280);
-  }, []);
-
-  const handleToggleTask = useCallback(
-    (taskIndex: number) => {
-      const updated = toggleTaskCheckbox(contentRef.current, taskIndex);
-      handleChangeContent(updated);
-    },
-    [handleChangeContent]
-  );
-
-  const handleToggleAutoPaste = useCallback(async () => {
-    const next = !state.autoPaste;
-    setState((prev) => ({ ...prev, autoPaste: next }));
-    try {
-      const confirmed = await setAutoPaste(next);
-      setState((prev) => ({ ...prev, autoPaste: confirmed }));
-      triggerToast(confirmed ? "Auto-paste enabled" : "Manual paste mode");
-    } catch {
-      setState((prev) => ({ ...prev, autoPaste: !next }));
-    }
-  }, [state.autoPaste, triggerToast]);
-
-  const handleToggleAlwaysOnTop = useCallback(async () => {
-    const next = !state.alwaysOnTop;
-    setState((prev) => ({ ...prev, alwaysOnTop: next }));
-    try {
-      const confirmed = await setAlwaysOnTop(next);
-      setState((prev) => ({ ...prev, alwaysOnTop: confirmed }));
-      triggerToast(confirmed ? "Pinned on top" : "Unpinned");
-    } catch {
-      setState((prev) => ({ ...prev, alwaysOnTop: !next }));
-    }
-  }, [state.alwaysOnTop, triggerToast]);
-
-  const handleToggleTheme = useCallback(async () => {
-    const next: ThemeMode = state.theme === "dark" ? "light" : "dark";
-    setState((prev) => ({ ...prev, theme: next }));
-    try {
-      const confirmed = await setTheme(next);
-      setState((prev) => ({ ...prev, theme: confirmed }));
-    } catch {
-      // ignore
-    }
-  }, [state.theme]);
-
-  const handleManualPaste = useCallback(async () => {
-    await flushPendingSave();
-    const prevContent = contentRef.current;
-    try {
-      const snapshot = await pasteFromClipboard();
-      if (snapshot.content !== prevContent) {
-        undoContentRef.current = prevContent;
-        setState(snapshot);
-        triggerFlash();
-        triggerToast("Pasted from clipboard", Boolean(prevContent));
-      } else {
-        triggerToast("Clipboard matches current note");
-      }
-    } catch {
-      triggerToast("Clipboard has no text");
-    }
-  }, [flushPendingSave, triggerFlash, triggerToast]);
-
-  const handleCopy = useCallback(async () => {
-    const text = contentRef.current;
-    if (!text) return;
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    try {
-      const snapshot = await copyToClipboard(text);
-      setState(snapshot);
-      triggerFeedback("copy");
-    } catch {
-      triggerToast("Copy failed");
-    }
-  }, [triggerFeedback, triggerToast]);
-
-  const handleCut = useCallback(async () => {
-    const text = contentRef.current;
-    if (!text) return;
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    undoContentRef.current = text;
-    try {
-      const snapshot = await cutToClipboard(text);
-      setState(snapshot);
-      triggerFeedback("cut");
-      triggerToast("Cut to clipboard", true);
-    } catch {
-      triggerToast("Cut failed");
-    }
-  }, [triggerFeedback, triggerToast]);
-
-  const handleUndo = useCallback(async () => {
-    const prev = undoContentRef.current;
-    if (prev === null) return;
-    undoContentRef.current = null;
-    setToast(null);
-    setState((curr) => ({ ...curr, content: prev }));
-    try {
-      const snapshot = await saveContent(prev);
-      setState(snapshot);
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const handleSelectHistory = useCallback(
-    async (id: string) => {
-      await flushPendingSave();
-      undoContentRef.current = contentRef.current;
-      try {
-        const snapshot = await restoreHistoryItem(id);
-        setState(snapshot);
-        setShowHistory(false);
-        triggerToast("Snapshot restored", Boolean(undoContentRef.current));
-      } catch {
-        triggerToast("Failed to restore snapshot");
-      }
-    },
-    [flushPendingSave, triggerToast]
-  );
-
-  const handleClearHistory = useCallback(async () => {
-    try {
-      const snapshot = await clearHistory();
-      setState(snapshot);
-      setShowHistory(false);
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const handleArchiveCurrent = useCallback(async () => {
-    const text = contentRef.current;
-    if (!text.trim()) return;
-    await flushPendingSave();
-    const existed = state.archives.some((a) => a.content === text);
-    try {
-      const snapshot = await archiveNote(text);
-      setState(snapshot);
-      triggerFeedback("archive");
-      triggerToast(existed ? "Updated in archive" : "Saved to archive");
-    } catch {
-      triggerToast("Archive failed");
-    }
-  }, [flushPendingSave, state.archives, triggerFeedback, triggerToast]);
-
-  const handleArchiveText = useCallback(
-    async (text: string) => {
-      if (!text.trim()) return;
-      try {
-        const snapshot = await archiveNote(text);
-        setState(snapshot);
-        triggerToast("Saved to archive");
-      } catch {
-        triggerToast("Archive failed");
-      }
-    },
-    [triggerToast]
-  );
-
-  const handleSelectArchive = useCallback(
-    async (id: string) => {
-      await flushPendingSave();
-      undoContentRef.current = contentRef.current;
-      try {
-        const snapshot = await restoreArchiveItem(id);
-        setState(snapshot);
-        setShowArchive(false);
-        triggerToast("Archive restored", Boolean(undoContentRef.current));
-      } catch {
-        triggerToast("Failed to restore archive");
-      }
-    },
-    [flushPendingSave, triggerToast]
-  );
-
-  const handleCopyArchive = useCallback(
-    async (id: string) => {
-      try {
-        await copyArchiveItem(id);
-        triggerToast("Copied from archive");
-      } catch {
-        triggerToast("Copy failed");
-      }
-    },
-    [triggerToast]
-  );
-
-  const handleDeleteArchive = useCallback(
-    async (id: string) => {
-      try {
-        const snapshot = await deleteArchiveItem(id);
-        setState(snapshot);
-        triggerToast("Removed from archive");
-      } catch {
-        triggerToast("Delete failed");
-      }
-    },
-    [triggerToast]
-  );
-
-  const handleStartDrag = useCallback(() => {
-    startWindowDrag().catch(() => {});
-  }, []);
-
-  // Global in-window keyboard shortcuts
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-
-      if (e.key === "Escape") {
-        if (showArchive) {
-          setShowArchive(false);
-          return;
-        }
-        if (showHistory) {
-          setShowHistory(false);
-          return;
-        }
-        if (state.mode === "compact" && compactSubMode === "edit") {
-          setCompactSubMode("preview");
-          return;
-        }
-        if (state.mode === "expanded") {
-          handleModeChange("compact");
-          return;
-        }
-        if (state.mode === "compact") {
-          handleModeChange("collapsed");
-          return;
-        }
-      }
-
-      if (
-        mod &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === "s" &&
-        state.mode !== "collapsed"
-      ) {
-        e.preventDefault();
-        handleArchiveCurrent();
-        return;
-      }
-
-      if (mod && !e.shiftKey && e.key.toLowerCase() === "e") {
-        e.preventDefault();
-        if (state.mode === "expanded") {
-          handleModeChange("compact");
-        } else {
-          handleModeChange("expanded");
-        }
-        return;
-      }
-
-      if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
-        e.preventDefault();
-        handleCopy();
-        return;
-      }
-
-      if (mod && e.shiftKey && e.key.toLowerCase() === "x") {
-        e.preventDefault();
-        handleCut();
-        return;
-      }
-
-      if (
-        mod &&
-        !e.shiftKey &&
-        e.key.toLowerCase() === "v" &&
-        state.mode !== "collapsed"
-      ) {
-        const tag = (document.activeElement?.tagName ?? "").toUpperCase();
-        if (tag !== "TEXTAREA" && tag !== "INPUT") {
-          e.preventDefault();
-          handleManualPaste();
-          return;
-        }
-      }
-
-      if (state.mode === "expanded" && mod && !e.shiftKey) {
-        if (e.key === "1") {
-          e.preventDefault();
-          setExpandedLayout("edit");
-        } else if (e.key === "2") {
-          e.preventDefault();
-          setExpandedLayout("split");
-        } else if (e.key === "3") {
-          e.preventDefault();
-          setExpandedLayout("preview");
-        }
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    compactSubMode,
-    handleArchiveCurrent,
-    handleCopy,
-    handleCut,
-    handleManualPaste,
-    handleModeChange,
-    showArchive,
-    showHistory,
-    state.mode,
-  ]);
-
-  if (!ready) {
-    return null;
+  function showFeedback(action: FeedbackAction) {
+    window.clearTimeout(feedbackTimer.current);
+    setFeedback(action);
+    feedbackTimer.current = window.setTimeout(() => setFeedback(null), 1150);
   }
 
-  const isCurrentArchived =
-    Boolean(state.content.trim()) &&
-    state.archives.some((a) => a.content === state.content);
+  const apply = useCallback((snapshot: AppStateSnapshot) => {
+    backendText.current = snapshot.content;
+    const pending = draft.current;
+    setState(pending ? { ...snapshot, content: pending.text } : snapshot);
+  }, []);
 
+  const run = useCallback(
+    (action?: () => Promise<AppStateSnapshot>, done?: (s: AppStateSnapshot) => void) => {
+      window.clearTimeout(saveTimer.current);
+      const pending = draft.current;
+      const epoch = externalChange.current;
+      let success = false;
+      const operation = queue.current
+        .then(async () => {
+          if (externalChange.current !== epoch) return;
+          if (pending && pending.serial > savedSerial.current) {
+            const saved = await ipc.saveContent(pending.text);
+            if (externalChange.current !== epoch) return;
+            savedSerial.current = pending.serial;
+            if (draft.current === pending) draft.current = null;
+            apply(saved);
+          }
+          if (action) {
+            localAction.current = true;
+            try {
+              const snapshot = await action();
+              if (externalChange.current !== epoch) return;
+              apply(snapshot);
+              done?.(snapshot);
+            } finally {
+              localAction.current = false;
+            }
+          }
+          success = true;
+        })
+        .catch((error) => notify(error instanceof Error ? error.message : String(error)));
+      queue.current = operation;
+      return operation.then(() => success);
+    },
+    [apply, notify]
+  );
+
+  function changeContent(text: string) {
+    draft.current = { text, serial: ++serial.current };
+    setState((previous) => ({ ...previous, content: text }));
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      void run();
+    }, 280);
+  }
+
+  const closePanel = useCallback(() => {
+    setPanel(null);
+    trigger.current?.focus();
+  }, []);
+
+  function openPanel(next: Exclude<Panel, null>, historyId: string | null = null) {
+    if (panel === next && !historyId) {
+      closePanel();
+      return;
+    }
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setInitialHistoryId(historyId);
+    setPanel(next);
+  }
+
+  useEffect(() => {
+    if (!panel) return;
+    document.querySelector<HTMLElement>("[data-panel-host] button")?.focus();
+    const outside = (e: PointerEvent) => {
+      if (
+        e.target instanceof Element &&
+        !e.target.closest("[data-panel-host], [data-popover-trigger]")
+      )
+        setPanel(null);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [panel]);
+
+  useEffect(() => {
+    let alive = true;
+    let unsubscribe: (() => void) | undefined;
+    function cancelDraft() {
+      window.clearTimeout(saveTimer.current);
+      draft.current = null;
+      externalChange.current++;
+    }
+    function received(evt: ClipboardCapturedEvent, message: string, archiveId: string | null) {
+      if (!alive) return;
+      cancelDraft();
+      undoContentRef.current = evt.previousContent;
+      backendText.current = evt.content;
+      setState((previous) => ({
+        ...previous,
+        content: evt.content,
+        activeArchiveId: archiveId,
+        history: evt.historyItem
+          ? [
+              evt.historyItem,
+              ...previous.history.filter((h) => h.id !== evt.historyItem?.id),
+            ].slice(0, 20)
+          : previous.history,
+      }));
+      triggerFlash();
+      notify(message, true);
+    }
+    async function initialize() {
+      const off = await ipc
+        .subscribeBackendEvents({
+          onClipboardCaptured: (evt) => received(evt, "Captured from clipboard", null),
+          onCliContentReceived: (evt) =>
+            received(evt, evt.title ? `CLI · ${evt.title}` : "Updated via CLI", evt.archiveId),
+          onWindowModeChanged: ({ mode }) => {
+            if (alive) setState((previous) => ({ ...previous, mode }));
+          },
+          onStateUpdated: (snapshot) => {
+            if (!alive) return;
+            // CLI clear/rollback can also publish a replacement without a content event.
+            if (draft.current && snapshot.content !== backendText.current && !localAction.current)
+              cancelDraft();
+            apply(snapshot);
+          },
+        })
+        .catch((error) => {
+          if (alive) notify(String(error));
+          return () => {};
+        });
+      if (!alive) {
+        off();
+        return;
+      }
+      unsubscribe = off;
+      const snapshot = await ipc.getAppState();
+      if (alive) apply(snapshot);
+    }
+    initialize()
+      .catch((error) => {
+        if (alive) notify(String(error));
+      })
+      .finally(() => {
+        if (alive) setReady(true);
+      });
+    const blur = () => {
+      void run();
+    };
+    window.addEventListener("blur", blur);
+    return () => {
+      alive = false;
+      unsubscribe?.();
+      window.removeEventListener("blur", blur);
+      for (const timer of [saveTimer, flashTimer, feedbackTimer, toastTimer])
+        window.clearTimeout(timer.current);
+    };
+  }, [apply, notify, run, triggerFlash]);
+
+  useEffect(() => {
+    setPanel(null);
+    if (state.mode === "collapsed") setCompactSubMode("preview");
+  }, [state.mode]);
+
+  function updatePreference<
+    K extends "mode" | "theme" | "miniCapsule" | "launchAtStartup" | "autoPaste" | "alwaysOnTop",
+  >(key: K, request: () => Promise<AppStateSnapshot[K]>) {
+    void run(
+      async () => {
+        await request();
+        return ipc.getAppState();
+      },
+      (s) => {
+        if (key === "autoPaste") notify(s.autoPaste ? "Auto-paste enabled" : "Manual paste mode");
+        if (key === "alwaysOnTop") notify(s.alwaysOnTop ? "Pinned on top" : "Unpinned");
+      }
+    );
+  }
+
+  const changeMode = (mode: WindowMode) => updatePreference("mode", () => ipc.setWindowMode(mode));
+  const toggleAuto = () => updatePreference("autoPaste", () => ipc.setAutoPaste(!state.autoPaste));
+  const activeArchive = state.archives.find((item) => item.id === state.activeArchiveId);
+  const modified = !!activeArchive && activeArchive.content !== state.content;
+
+  function commit(message?: string, createNew = false) {
+    const text = state.content;
+    if (!text.trim()) return Promise.resolve(false);
+    const command =
+      activeArchive && !createNew
+        ? () => ipc.updateArchiveItem(activeArchive.id, text, message)
+        : () => ipc.archiveNote(text, { message, createNew });
+    return run(command, (s) => {
+      showFeedback("archive");
+      const current = s.archives.find((item) => item.id === s.activeArchiveId);
+      notify(
+        activeArchive && !createNew
+          ? modified
+            ? `Committed v${current?.versionCount}`
+            : "Already synced"
+          : "Saved to archive"
+      );
+    });
+  }
+
+  function replace(
+    action: () => Promise<AppStateSnapshot>,
+    message: string,
+    feedbackKind?: FeedbackAction
+  ) {
+    const previous = state.content;
+    return run(action, () => {
+      undoContentRef.current = previous;
+      if (feedbackKind) showFeedback(feedbackKind);
+      setPanel(null);
+      notify(message, true);
+    });
+  }
+
+  function clear() {
+    if (state.content) void replace(ipc.clearContent, "Cleared", "clear");
+  }
+  function copy() {
+    if (state.content)
+      void run(
+        () => ipc.copyToClipboard(state.content),
+        () => showFeedback("copy")
+      );
+  }
+  function cut() {
+    if (state.content)
+      void replace(() => ipc.cutToClipboard(state.content), "Cut to clipboard", "cut");
+  }
+  function undo() {
+    const previous = undoContentRef.current;
+    if (previous !== null)
+      void run(
+        () => ipc.saveContent(previous),
+        () => {
+          undoContentRef.current = null;
+          setToast(null);
+        }
+      );
+  }
+
+  async function loadRevision(id: string, hash: string) {
+    const previous = state.content;
+    await run(
+      async () => {
+        const text = await ipc.getArchiveRevisionContent(id, hash);
+        if (id !== state.activeArchiveId) apply(await ipc.restoreArchiveItem(id));
+        return ipc.saveContent(text);
+      },
+      () => {
+        undoContentRef.current = previous;
+        setPanel(null);
+        setCompactSubMode("edit");
+        if (expandedLayout === "preview") setExpandedLayout("edit");
+        requestAnimationFrame(() => document.querySelector("textarea")?.focus());
+        notify(`Loaded ${hash.slice(0, 7)}`, true);
+      }
+    );
+  }
+  async function rollback(id: string, hash: string) {
+    await run(
+      () => ipc.rollbackArchiveItem(id, hash),
+      () => notify(`Rolled back to ${hash.slice(0, 7)}`)
+    );
+  }
+  function paste() {
+    const previous = state.content;
+    return run(ipc.pasteFromClipboard, (snapshot) => {
+      if (snapshot.content === previous) {
+        notify("Clipboard matches current note");
+        return;
+      }
+      undoContentRef.current = previous;
+      triggerFlash();
+      notify("Pasted from clipboard", true);
+    });
+  }
+
+  useEffect(() => {
+    function keydown(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing) return;
+      const key = e.key.toLowerCase();
+      if (key === "escape") {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (panel) closePanel();
+        else if (state.mode === "compact" && compactSubMode === "edit")
+          setCompactSubMode("preview");
+        else if (state.mode === "expanded") changeMode("compact");
+        else if (state.mode === "compact") changeMode("collapsed");
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (key === "e" && !e.shiftKey) {
+        e.preventDefault();
+        changeMode(state.mode === "expanded" ? "compact" : "expanded");
+        return;
+      }
+      if (e.shiftKey && key === "c") {
+        e.preventDefault();
+        copy();
+        return;
+      }
+      if (e.shiftKey && key === "x") {
+        e.preventDefault();
+        cut();
+        return;
+      }
+      if (state.mode === "collapsed") return;
+      if (e.shiftKey && (key === "backspace" || key === "delete") && state.content) {
+        e.preventDefault();
+        clear();
+      }
+      if (!e.shiftKey && key === "s") {
+        e.preventDefault();
+        void commit();
+      }
+      if (
+        !e.shiftKey &&
+        key === "v" &&
+        !(e.target instanceof Element && e.target.closest("textarea, input"))
+      ) {
+        e.preventDefault();
+        void paste();
+      }
+      if (!e.shiftKey && state.mode === "expanded" && ["1", "2", "3"].includes(key)) {
+        e.preventDefault();
+        setExpandedLayout(key === "1" ? "edit" : key === "2" ? "split" : "preview");
+      }
+    }
+    window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  });
+
+  if (!ready) return null;
+  const overlays = (
+    <>
+      {panel && (
+        <div data-panel-host>
+          {panel === "settings" && (
+            <SettingsPopover
+              theme={state.theme}
+              miniCapsule={state.miniCapsule}
+              launchAtStartup={state.launchAtStartup}
+              onTheme={(value: ThemeMode) => updatePreference("theme", () => ipc.setTheme(value))}
+              onMiniCapsule={(value) =>
+                updatePreference("miniCapsule", () => ipc.setMiniCapsule(value))
+              }
+              onLaunchAtStartup={(value) =>
+                updatePreference("launchAtStartup", () => ipc.setLaunchAtStartup(value))
+              }
+              onToast={notify}
+              onClose={closePanel}
+            />
+          )}
+          {panel === "history" && (
+            <HistoryPopover
+              items={state.history}
+              onClose={closePanel}
+              onSelect={(id) => replace(() => ipc.restoreHistoryItem(id), "Snapshot restored")}
+              onArchive={(id) =>
+                run(
+                  () => ipc.archiveHistoryItem(id),
+                  () => notify("Saved to archive")
+                )
+              }
+              onClear={() => run(ipc.clearHistory, closePanel)}
+            />
+          )}
+          {panel === "archive" && (
+            <ArchivePopover
+              items={state.archives}
+              onHistoryArchiveChange={setInitialHistoryId}
+              initialHistoryArchiveId={initialHistoryId}
+              activeArchiveId={state.activeArchiveId}
+              canArchiveCurrent={!!state.content.trim()}
+              onSaveNew={() => commit(undefined, true)}
+              onSelect={(id) => replace(() => ipc.restoreArchiveItem(id), "Archive restored")}
+              onCopy={(id) =>
+                ipc.copyArchiveItem(id).then(
+                  () => notify("Copied from archive"),
+                  () => notify("Copy failed")
+                )
+              }
+              onDelete={(id) =>
+                run(
+                  () => ipc.deleteArchiveItem(id),
+                  () => notify("Removed from archive")
+                )
+              }
+              onLoadRevision={loadRevision}
+              onRollback={rollback}
+              onClose={closePanel}
+            />
+          )}
+        </div>
+      )}
+      {toast && <ToastBar {...toast} onUndo={undo} />}
+    </>
+  );
+  const shared = {
+    content: state.content,
+    autoPaste: state.autoPaste,
+    flashCapture: flash,
+    settingsOpen: panel === "settings",
+    overlays,
+    archiveStrip: activeArchive && (
+      <ActiveArchiveStrip
+        key={`${activeArchive.id}-${activeArchive.versionCount}`}
+        item={activeArchive}
+        modified={modified}
+        canCommit={!!state.content.trim()}
+        onCommit={commit}
+        onHistory={() => openPanel("archive", activeArchive.id)}
+        onDetach={() => run(ipc.detachActiveArchive, () => notify("Archive detached"))}
+      />
+    ),
+    dock: (
+      <NoteDock
+        content={state.content}
+        archiveCount={state.archives.length}
+        linked={!!activeArchive}
+        modified={modified}
+        expanded={state.mode === "expanded"}
+        panel={panel}
+        feedback={feedback}
+        onPanel={openPanel}
+        onArchive={() => commit()}
+        onClear={clear}
+        onCopy={copy}
+        onCut={cut}
+        onBack={() => changeMode("compact")}
+      />
+    ),
+    onChangeContent: changeContent,
+    onToggleTask: (index: number) => changeContent(toggleTaskCheckbox(state.content, index)),
+    onToggleAutoPaste: toggleAuto,
+    onManualPaste: paste,
+    onToggleSettings: () => openPanel("settings"),
+    onCollapse: () => changeMode("collapsed"),
+    onStartDrag: () => {
+      ipc.startWindowDrag().catch((error) => notify(String(error)));
+    },
+  };
   return (
     <div
-      className={`w-full h-full ${
-        state.theme === "dark" ? "theme-dark" : "theme-light"
-      }`}
+      className={`w-full h-full theme-${state.theme}`}
+      data-mode={state.mode}
+      data-panel={panel}
+      data-mini={state.miniCapsule}
+      data-browser={!ipc.isTauriRuntime()}
     >
       {state.mode === "collapsed" && (
         <CollapsedPill
           content={state.content}
+          miniCapsule={state.miniCapsule}
           autoPaste={state.autoPaste}
-          flashCapture={flashCapture}
-          onExpand={() => handleModeChange("compact")}
-          onToggleAutoPaste={handleToggleAutoPaste}
-          onStartDrag={handleStartDrag}
+          flashCapture={flash}
+          onExpand={() => changeMode("compact")}
+          onToggleAutoPaste={toggleAuto}
+          onStartDrag={shared.onStartDrag}
         />
       )}
-
       {state.mode === "compact" && (
         <CompactCard
-          content={state.content}
-          autoPaste={state.autoPaste}
+          {...shared}
           alwaysOnTop={state.alwaysOnTop}
-          theme={state.theme}
           subMode={compactSubMode}
-          history={state.history}
-          archives={state.archives}
-          showHistory={showHistory}
-          showArchive={showArchive}
-          isCurrentArchived={isCurrentArchived}
-          flashCapture={flashCapture}
-          feedbackAction={feedbackAction}
-          toast={toast}
-          onChangeContent={handleChangeContent}
-          onToggleTask={handleToggleTask}
-          onToggleAutoPaste={handleToggleAutoPaste}
-          onManualPaste={handleManualPaste}
-          onToggleSubMode={() =>
-            setCompactSubMode((m) => (m === "preview" ? "edit" : "preview"))
-          }
+          onToggleSubMode={() => setCompactSubMode((m) => (m === "edit" ? "preview" : "edit"))}
           onEnterEdit={() => setCompactSubMode("edit")}
-          onToggleTheme={handleToggleTheme}
-          onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
-          onExpand={() => handleModeChange("expanded")}
-          onCollapse={() => handleModeChange("collapsed")}
-          onArchiveCurrent={handleArchiveCurrent}
-          onArchiveText={handleArchiveText}
-          onCopy={handleCopy}
-          onCut={handleCut}
-          onToggleHistory={() => {
-            setShowArchive(false);
-            setShowHistory((s) => !s);
-          }}
-          onSelectHistory={handleSelectHistory}
-          onClearHistory={handleClearHistory}
-          onCloseHistory={() => setShowHistory(false)}
-          onToggleArchive={() => {
-            setShowHistory(false);
-            setShowArchive((s) => !s);
-          }}
-          onSelectArchive={handleSelectArchive}
-          onCopyArchive={handleCopyArchive}
-          onDeleteArchive={handleDeleteArchive}
-          onCloseArchive={() => setShowArchive(false)}
-          onUndo={handleUndo}
-          onStartDrag={handleStartDrag}
+          onToggleAlwaysOnTop={() =>
+            updatePreference("alwaysOnTop", () => ipc.setAlwaysOnTop(!state.alwaysOnTop))
+          }
+          onExpand={() => changeMode("expanded")}
         />
       )}
-
       {state.mode === "expanded" && (
         <ExpandedWorkbench
-          content={state.content}
-          autoPaste={state.autoPaste}
-          theme={state.theme}
+          {...shared}
           layout={expandedLayout}
-          history={state.history}
-          archives={state.archives}
-          showHistory={showHistory}
-          showArchive={showArchive}
-          isCurrentArchived={isCurrentArchived}
-          flashCapture={flashCapture}
-          feedbackAction={feedbackAction}
-          toast={toast}
-          onChangeContent={handleChangeContent}
-          onToggleTask={handleToggleTask}
           onChangeLayout={setExpandedLayout}
-          onToggleAutoPaste={handleToggleAutoPaste}
-          onManualPaste={handleManualPaste}
-          onToggleTheme={handleToggleTheme}
-          onShrinkToCompact={() => handleModeChange("compact")}
-          onCollapse={() => handleModeChange("collapsed")}
-          onArchiveCurrent={handleArchiveCurrent}
-          onArchiveText={handleArchiveText}
-          onCopy={handleCopy}
-          onCut={handleCut}
-          onToggleHistory={() => {
-            setShowArchive(false);
-            setShowHistory((s) => !s);
-          }}
-          onSelectHistory={handleSelectHistory}
-          onClearHistory={handleClearHistory}
-          onCloseHistory={() => setShowHistory(false)}
-          onToggleArchive={() => {
-            setShowHistory(false);
-            setShowArchive((s) => !s);
-          }}
-          onSelectArchive={handleSelectArchive}
-          onCopyArchive={handleCopyArchive}
-          onDeleteArchive={handleDeleteArchive}
-          onCloseArchive={() => setShowArchive(false)}
-          onUndo={handleUndo}
-          onStartDrag={handleStartDrag}
+          onShrinkToCompact={() => changeMode("compact")}
         />
       )}
     </div>

@@ -5,7 +5,7 @@ import { formatRelativeTime } from "../lib/markdown";
 interface HistoryPopoverProps {
   items: HistoryItem[];
   onSelect: (id: string) => void;
-  onArchive: (content: string) => void;
+  onArchive: (id: string) => void;
   onClear: () => void;
   onClose: () => void;
 }
@@ -15,6 +15,8 @@ const SOURCE_LABELS: Record<HistoryItem["source"], string> = {
   manual: "paste",
   edit: "edit",
   cut: "cut",
+  clear: "clear",
+  cli: "cli",
 };
 
 export function HistoryPopover({
@@ -84,7 +86,7 @@ export function HistoryPopover({
               tabIndex={0}
               onClick={() => onSelect(item.id)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                   e.preventDefault();
                   onSelect(item.id);
                 }
@@ -111,7 +113,7 @@ export function HistoryPopover({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onArchive(item.content);
+                  onArchive(item.id);
                 }}
                 title="转存到归档"
                 className="w-6 h-6 rounded-md inline-flex items-center justify-center shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity cursor-pointer hover:bg-[var(--bg-active)]"
