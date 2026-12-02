@@ -1,13 +1,31 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AppStateSnapshot,
   ClipboardCapturedEvent,
+  CustomSkinInput,
   ExpandedLayout,
-  ThemeMode,
+  InstalledPlugin,
+  MarketplacePluginEntry,
+  PluginPanelOutput,
+  PluginRuntimeLog,
+  PluginScaffoldRequest,
+  PluginSourceFiles,
+  SkinDefinition,
   WindowMode,
 } from "./types";
 import * as ipc from "./lib/ipc";
 import { toggleTaskCheckbox } from "./lib/markdown";
+import {
+  BUILTIN_SKINS,
+  resolveActiveSkin,
+  skinTokensToCssVars,
+  syncActiveSkinCustomCss,
+} from "./lib/skins";
+import {
+  PluginRuntimeManager,
+  type RegisteredPluginCommand,
+  type RegisteredToolbarButton,
+} from "./lib/pluginRuntime";
 import { ActiveArchiveStrip } from "./components/ActiveArchiveStrip";
 import { ArchivePopover } from "./components/ArchivePopover";
 import { CollapsedPill } from "./components/CollapsedPill";
@@ -15,7 +33,11 @@ import { CompactCard } from "./components/CompactCard";
 import { ExpandedWorkbench } from "./components/ExpandedWorkbench";
 import { HistoryPopover } from "./components/HistoryPopover";
 import { NoteDock, type FeedbackAction, type Panel } from "./components/NoteDock";
+import { PluginActionsPopover } from "./components/PluginActionsPopover";
+import { PluginHubModal } from "./components/PluginHubModal";
+import { PluginResultModal } from "./components/PluginResultModal";
 import { SettingsPopover } from "./components/SettingsPopover";
+import { SkinStudioModal } from "./components/SkinStudioModal";
 import { ToastBar } from "./components/ToastBar";
 
 const initialState: AppStateSnapshot = {
@@ -24,6 +46,8 @@ const initialState: AppStateSnapshot = {
   autoPaste: true,
   alwaysOnTop: true,
   theme: "dark",
+  skinId: "dark",
+  enabledPlugins: [],
   history: [],
   archives: [],
   activeArchiveId: null,
@@ -33,6 +57,15 @@ const initialState: AppStateSnapshot = {
 
 export default function App() {
   const [state, setState] = useState(initialState);
+  const [skins, setSkins] = useState<SkinDefinition[]>(BUILTIN_SKINS);
+  const [previewSkin, setPreviewSkin] = useState<SkinDefinition | null>(null);
+  const [installedPlugins, setInstalledPlugins] = useState<InstalledPlugin[]>([]);
+  const [marketplacePlugins, setMarketplacePlugins] = useState<MarketplacePluginEntry[]>([]);
+  const [pluginCommands, setPluginCommands] = useState<RegisteredPluginCommand[]>([]);
+  const [pluginButtons, setPluginButtons] = useState<RegisteredToolbarButton[]>([]);
+  const [pluginLogs, setPluginLogs] = useState<PluginRuntimeLog[]>([]);
+  const [pluginOutput, setPluginOutput] = useState<PluginPanelOutput | null>(null);
+
   const [ready, setReady] = useState(false);
   const [compactSubMode, setCompactSubMode] = useState<"preview" | "edit">("preview");
   const [expandedLayout, setExpandedLayout] = useState<ExpandedLayout>("split");
@@ -57,6 +90,8 @@ export default function App() {
   const queue = useRef(Promise.resolve());
   const localAction = useRef(false);
   const backendText = useRef("");
+  const contentRef = useRef("");
+  contentRef.current = state.content;
 
   const notify = useCallback((message: string, undoable = false) => {
     window.clearTimeout(toastTimer.current);
@@ -118,17 +153,96 @@ export default function App() {
     [apply, notify]
   );
 
-  function changeContent(text: string) {
-    draft.current = { text, serial: ++serial.current };
-    setState((previous) => ({ ...previous, content: text }));
-    window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
-      void run();
-    }, 280);
+  const changeContent = useCallback(
+    (text: string) => {
+      draft.current = { text, serial: ++serial.current };
+      setState((previous) => ({ ...previous, content: text }));
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => {
+        void run();
+      }, 280);
+    },
+    [run]
+  );
+
+  // Plugin Runtime Manager
+  const runtimeRef = useRef<PluginRuntimeManager | null>(null);
+  if (!runtimeRef.current) {
+    runtimeRef.current = new PluginRuntimeManager({
+      getContent: () => contentRef.current,
+      setContent: (next) => changeContent(next),
+      toast: (msg) => notify(msg),
+      showPanel: (out) => setPluginOutput(out),
+      copyToClipboard: (text) => ipc.copyPlainText(text),
+      archiveNote: async (content, message) => {
+        await run(() => ipc.archiveNote(content, { message }));
+      },
+      getStorage: (pluginId) => ipc.getPluginStorage(pluginId),
+      setStorage: (pluginId, data) => ipc.setPluginStorage(pluginId, data),
+    });
   }
+
+  useEffect(() => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    rt.updateHost({
+      getContent: () => contentRef.current,
+      setContent: (next) => changeContent(next),
+      toast: (msg) => notify(msg),
+      showPanel: (out) => setPluginOutput(out),
+      copyToClipboard: (text) => ipc.copyPlainText(text),
+      archiveNote: async (content, message) => {
+        await run(() => ipc.archiveNote(content, { message }));
+      },
+      getStorage: (pluginId) => ipc.getPluginStorage(pluginId),
+      setStorage: (pluginId, data) => ipc.setPluginStorage(pluginId, data),
+    });
+  }, [changeContent, notify, run]);
+
+  useEffect(() => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    const unsub = rt.subscribe(() => {
+      setPluginCommands(rt.getCommands());
+      setPluginButtons(rt.getToolbarButtons());
+      setPluginLogs(rt.getLogs());
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
+
+  useEffect(() => {
+    runtimeRef.current?.syncPlugins(installedPlugins);
+  }, [installedPlugins]);
+
+  useEffect(() => {
+    return () => runtimeRef.current?.dispose();
+  }, []);
+
+  const refreshSkinsAndPlugins = useCallback(async () => {
+    const [nextSkins, nextInstalled, nextMarket] = await Promise.all([
+      ipc.listSkins().catch(() => BUILTIN_SKINS),
+      ipc.listInstalledPlugins().catch(() => []),
+      ipc.listMarketplacePlugins().catch(() => []),
+    ]);
+    setSkins(nextSkins.length > 0 ? nextSkins : BUILTIN_SKINS);
+    setInstalledPlugins(nextInstalled);
+    setMarketplacePlugins(nextMarket);
+  }, []);
+
+  const refreshMarketplace = useCallback(async (query?: string, category?: string) => {
+    try {
+      const list = await ipc.listMarketplacePlugins(query, category);
+      setMarketplacePlugins(list);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error));
+    }
+  }, [notify]);
 
   const closePanel = useCallback(() => {
     setPanel(null);
+    setPreviewSkin(null);
     trigger.current?.focus();
   }, []);
 
@@ -144,6 +258,8 @@ export default function App() {
 
   useEffect(() => {
     if (!panel) return;
+    // Full-sheet modals ("skins" & "plugins") close via Esc or their close button, not stray outside clicks
+    if (panel === "skins" || panel === "plugins") return;
     document.querySelector<HTMLElement>("[data-panel-host] button")?.focus();
     const outside = (e: PointerEvent) => {
       if (
@@ -194,10 +310,15 @@ export default function App() {
           },
           onStateUpdated: (snapshot) => {
             if (!alive) return;
-            // CLI clear/rollback can also publish a replacement without a content event.
             if (draft.current && snapshot.content !== backendText.current && !localAction.current)
               cancelDraft();
             apply(snapshot);
+          },
+          onSkinsUpdated: (nextSkins) => {
+            if (alive && nextSkins.length > 0) setSkins(nextSkins);
+          },
+          onPluginsUpdated: (nextPlugins) => {
+            if (alive) setInstalledPlugins(nextPlugins);
           },
         })
         .catch((error) => {
@@ -209,7 +330,7 @@ export default function App() {
         return;
       }
       unsubscribe = off;
-      const snapshot = await ipc.getAppState();
+      const [snapshot] = await Promise.all([ipc.getAppState(), refreshSkinsAndPlugins()]);
       if (alive) apply(snapshot);
     }
     initialize()
@@ -230,12 +351,25 @@ export default function App() {
       for (const timer of [saveTimer, flashTimer, feedbackTimer, toastTimer])
         window.clearTimeout(timer.current);
     };
-  }, [apply, notify, run, triggerFlash]);
+  }, [apply, notify, refreshSkinsAndPlugins, run, triggerFlash]);
 
   useEffect(() => {
     setPanel(null);
+    setPreviewSkin(null);
     if (state.mode === "collapsed") setCompactSubMode("preview");
   }, [state.mode]);
+
+  const activeSkin = useMemo(
+    () => previewSkin ?? resolveActiveSkin(skins, state.skinId, state.theme),
+    [previewSkin, skins, state.skinId, state.theme]
+  );
+
+  const skinVars = useMemo(() => skinTokensToCssVars(activeSkin.tokens), [activeSkin]);
+
+  useEffect(() => {
+    syncActiveSkinCustomCss(activeSkin.customCss || "");
+    return () => syncActiveSkinCustomCss("");
+  }, [activeSkin.customCss]);
 
   function updatePreference<
     K extends "mode" | "theme" | "miniCapsule" | "launchAtStartup" | "autoPaste" | "alwaysOnTop",
@@ -251,6 +385,220 @@ export default function App() {
       }
     );
   }
+
+  /* ==================== Skin Handlers ==================== */
+
+  const handleSelectSkin = useCallback(
+    async (skinId: string) => {
+      await run(
+        () => ipc.setSkin(skinId),
+        () => {
+          const found = skins.find((s) => s.id === skinId);
+          if (found) notify(`Skin · ${found.name}`);
+        }
+      );
+    },
+    [notify, run, skins]
+  );
+
+  const handleSaveCustomSkin = useCallback(
+    async (input: CustomSkinInput, applyAfter = true) => {
+      try {
+        const saved = await ipc.saveCustomSkin(input);
+        const nextSkins = await ipc.listSkins();
+        setSkins(nextSkins.length > 0 ? nextSkins : BUILTIN_SKINS);
+        if (applyAfter) {
+          await run(() => ipc.setSkin(saved.id));
+        }
+        notify(`Saved skin "${saved.name}"`);
+        return saved;
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error));
+        return null;
+      }
+    },
+    [notify, run]
+  );
+
+  const handleDeleteCustomSkin = useCallback(
+    async (skinId: string) => {
+      await run(
+        async () => {
+          const snapshot = await ipc.deleteCustomSkin(skinId);
+          const nextSkins = await ipc.listSkins();
+          setSkins(nextSkins.length > 0 ? nextSkins : BUILTIN_SKINS);
+          return snapshot;
+        },
+        () => notify("Custom skin deleted")
+      );
+    },
+    [notify, run]
+  );
+
+  const handleImportSkinJson = useCallback(
+    async (json: string) => {
+      try {
+        const imported = await ipc.importSkinJson(json);
+        const nextSkins = await ipc.listSkins();
+        setSkins(nextSkins.length > 0 ? nextSkins : BUILTIN_SKINS);
+        await run(() => ipc.setSkin(imported.id));
+        notify(`Imported skin "${imported.name}"`);
+        return imported;
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error));
+        return null;
+      }
+    },
+    [notify, run]
+  );
+
+  const handleExportSkinJson = useCallback(
+    async (skinId: string) => {
+      try {
+        return await ipc.exportSkinJson(skinId);
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error));
+        return null;
+      }
+    },
+    [notify]
+  );
+
+  /* ==================== Plugin Handlers ==================== */
+
+  const handleInstallMarketplacePlugin = useCallback(
+    async (pluginId: string) => {
+      try {
+        const installed = await ipc.installMarketplacePlugin(pluginId);
+        await refreshSkinsAndPlugins();
+        const snapshot = await ipc.getAppState();
+        apply(snapshot);
+        notify(`Installed "${installed.manifest.name}"`);
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [apply, notify, refreshSkinsAndPlugins]
+  );
+
+  const handleInstallLocalPlugin = useCallback(
+    async (sourceDir: string) => {
+      try {
+        const installed = await ipc.installLocalPlugin(sourceDir);
+        await refreshSkinsAndPlugins();
+        const snapshot = await ipc.getAppState();
+        apply(snapshot);
+        notify(
+          installed.enabled
+            ? `Installed local plugin "${installed.manifest.name}"`
+            : `Installed "${installed.manifest.name}" — enable in Installed tab`
+        );
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [apply, notify, refreshSkinsAndPlugins]
+  );
+
+  const handleUninstallPlugin = useCallback(
+    async (pluginId: string) => {
+      await run(
+        async () => {
+          const snapshot = await ipc.uninstallPlugin(pluginId);
+          await refreshSkinsAndPlugins();
+          return snapshot;
+        },
+        () => notify("Plugin uninstalled")
+      );
+    },
+    [notify, refreshSkinsAndPlugins, run]
+  );
+
+  const handleTogglePluginEnabled = useCallback(
+    async (pluginId: string, enabled: boolean) => {
+      await run(
+        async () => {
+          const snapshot = await ipc.setPluginEnabled(pluginId, enabled);
+          await refreshSkinsAndPlugins();
+          return snapshot;
+        },
+        () => notify(enabled ? "Plugin enabled" : "Plugin disabled")
+      );
+    },
+    [notify, refreshSkinsAndPlugins, run]
+  );
+
+  const handleReloadPlugins = useCallback(async () => {
+    try {
+      const reloaded = await ipc.reloadPlugins();
+      setInstalledPlugins(reloaded);
+      const nextSkins = await ipc.listSkins();
+      setSkins(nextSkins.length > 0 ? nextSkins : BUILTIN_SKINS);
+      notify(`Reloaded ${reloaded.length} plugin(s)`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error));
+    }
+  }, [notify]);
+
+  const handleScaffoldPlugin = useCallback(
+    async (req: PluginScaffoldRequest) => {
+      try {
+        const created = await ipc.scaffoldPlugin(req);
+        await refreshSkinsAndPlugins();
+        const snapshot = await ipc.getAppState();
+        apply(snapshot);
+        notify(`Created plugin "${created.manifest.name}"`);
+        return created;
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error));
+        return null;
+      }
+    },
+    [apply, notify, refreshSkinsAndPlugins]
+  );
+
+  const handleGetPluginSource = useCallback(
+    async (pluginId: string) => {
+      try {
+        return await ipc.getPluginSource(pluginId);
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error));
+        return null;
+      }
+    },
+    [notify]
+  );
+
+  const handleSavePluginSource = useCallback(
+    async (pluginId: string, files: PluginSourceFiles) => {
+      try {
+        const updated = await ipc.savePluginSource(pluginId, files);
+        await refreshSkinsAndPlugins();
+        notify(`Saved & reloaded "${updated.manifest.name}"`);
+        return updated;
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error));
+        return null;
+      }
+    },
+    [notify, refreshSkinsAndPlugins]
+  );
+
+  const handleRunPluginCommand = useCallback(async (pluginId: string, commandId: string) => {
+    await runtimeRef.current?.runCommand(pluginId, commandId);
+  }, []);
+
+  const handleOpenDataSubdir = useCallback(
+    async (kind: "plugins" | "skins" | "data") => {
+      try {
+        const path = await ipc.openDataSubdir(kind);
+        notify(`Opened ${path}`);
+      } catch (error) {
+        notify(error instanceof Error ? error.message : String(error));
+      }
+    },
+    [notify]
+  );
 
   const changeMode = (mode: WindowMode) => updatePreference("mode", () => ipc.setWindowMode(mode));
   const toggleAuto = () => updatePreference("autoPaste", () => ipc.setAutoPaste(!state.autoPaste));
@@ -361,7 +709,8 @@ export default function App() {
       if (key === "escape") {
         e.preventDefault();
         if (e.repeat) return;
-        if (panel) closePanel();
+        if (pluginOutput) setPluginOutput(null);
+        else if (panel) closePanel();
         else if (state.mode === "compact" && compactSubMode === "edit")
           setCompactSubMode("preview");
         else if (state.mode === "expanded") changeMode("compact");
@@ -411,16 +760,24 @@ export default function App() {
   });
 
   if (!ready) return null;
+
+  const isExpanded = state.mode === "expanded";
+  const activePluginCount = installedPlugins.filter((p) => p.enabled).length;
+
   const overlays = (
     <>
       {panel && (
         <div data-panel-host>
           {panel === "settings" && (
             <SettingsPopover
-              theme={state.theme}
+              skins={skins}
+              activeSkinId={state.skinId || state.theme}
+              activePluginCount={activePluginCount}
               miniCapsule={state.miniCapsule}
               launchAtStartup={state.launchAtStartup}
-              onTheme={(value: ThemeMode) => updatePreference("theme", () => ipc.setTheme(value))}
+              onSelectSkin={(id) => void handleSelectSkin(id)}
+              onOpenSkinStudio={() => openPanel("skins")}
+              onOpenPluginHub={() => openPanel("plugins")}
               onMiniCapsule={(value) =>
                 updatePreference("miniCapsule", () => ipc.setMiniCapsule(value))
               }
@@ -428,6 +785,52 @@ export default function App() {
                 updatePreference("launchAtStartup", () => ipc.setLaunchAtStartup(value))
               }
               onToast={notify}
+              onClose={closePanel}
+            />
+          )}
+          {panel === "skins" && (
+            <SkinStudioModal
+              skins={skins}
+              activeSkinId={state.skinId || state.theme}
+              expanded={isExpanded}
+              onSelectSkin={handleSelectSkin}
+              onSaveCustomSkin={handleSaveCustomSkin}
+              onDeleteCustomSkin={handleDeleteCustomSkin}
+              onImportSkinJson={handleImportSkinJson}
+              onExportSkinJson={handleExportSkinJson}
+              onOpenSkinsDir={() => handleOpenDataSubdir("skins")}
+              onPreviewSkin={setPreviewSkin}
+              onToast={notify}
+              onClose={closePanel}
+            />
+          )}
+          {panel === "plugins" && (
+            <PluginHubModal
+              installed={installedPlugins}
+              marketplace={marketplacePlugins}
+              logs={pluginLogs}
+              expanded={isExpanded}
+              onRefreshMarketplace={refreshMarketplace}
+              onInstallMarketplace={handleInstallMarketplacePlugin}
+              onInstallLocal={handleInstallLocalPlugin}
+              onUninstall={handleUninstallPlugin}
+              onToggleEnabled={handleTogglePluginEnabled}
+              onReloadPlugins={handleReloadPlugins}
+              onScaffoldPlugin={handleScaffoldPlugin}
+              onGetSource={handleGetPluginSource}
+              onSaveSource={handleSavePluginSource}
+              onRunCommand={handleRunPluginCommand}
+              onClearLogs={() => runtimeRef.current?.clearLogs()}
+              onOpenPluginsDir={() => handleOpenDataSubdir("plugins")}
+              onToast={notify}
+              onClose={closePanel}
+            />
+          )}
+          {panel === "pluginActions" && (
+            <PluginActionsPopover
+              commands={pluginCommands}
+              onRunCommand={(pid, cid) => void handleRunPluginCommand(pid, cid)}
+              onOpenMarket={() => openPanel("plugins")}
               onClose={closePanel}
             />
           )}
@@ -473,14 +876,33 @@ export default function App() {
           )}
         </div>
       )}
+      {pluginOutput && (
+        <PluginResultModal
+          output={pluginOutput}
+          onCopy={(text) =>
+            void ipc.copyPlainText(text).then(
+              () => notify("Plugin output copied"),
+              () => notify("Copy failed")
+            )
+          }
+          onReplaceNote={(text) => {
+            undoContentRef.current = state.content;
+            changeContent(text);
+            notify("Replaced note with plugin output", true);
+          }}
+          onClose={() => setPluginOutput(null)}
+        />
+      )}
       {toast && <ToastBar {...toast} onUndo={undo} />}
     </>
   );
+
   const shared = {
     content: state.content,
     autoPaste: state.autoPaste,
     flashCapture: flash,
     settingsOpen: panel === "settings",
+    skinsOpen: panel === "skins",
     overlays,
     archiveStrip: activeArchive && (
       <ActiveArchiveStrip
@@ -497,9 +919,10 @@ export default function App() {
       <NoteDock
         content={state.content}
         archiveCount={state.archives.length}
+        pluginCommandCount={pluginCommands.length}
         linked={!!activeArchive}
         modified={modified}
-        expanded={state.mode === "expanded"}
+        expanded={isExpanded}
         panel={panel}
         feedback={feedback}
         onPanel={openPanel}
@@ -514,15 +937,19 @@ export default function App() {
     onToggleTask: (index: number) => changeContent(toggleTaskCheckbox(state.content, index)),
     onToggleAutoPaste: toggleAuto,
     onManualPaste: paste,
+    onToggleSkins: () => openPanel("skins"),
     onToggleSettings: () => openPanel("settings"),
     onCollapse: () => changeMode("collapsed"),
     onStartDrag: () => {
       ipc.startWindowDrag().catch((error) => notify(String(error)));
     },
   };
+
   return (
     <div
-      className={`w-full h-full theme-${state.theme}`}
+      className={`fn-skin-root w-full h-full theme-${activeSkin.base}`}
+      style={skinVars}
+      data-skin={activeSkin.id}
       data-mode={state.mode}
       data-panel={panel}
       data-mini={state.miniCapsule}
@@ -556,7 +983,11 @@ export default function App() {
         <ExpandedWorkbench
           {...shared}
           layout={expandedLayout}
+          pluginsOpen={panel === "plugins"}
+          pluginButtons={pluginButtons}
           onChangeLayout={setExpandedLayout}
+          onTogglePlugins={() => openPanel("plugins")}
+          onRunPluginCommand={(pid, cid) => void handleRunPluginCommand(pid, cid)}
           onShrinkToCompact={() => changeMode("compact")}
         />
       )}

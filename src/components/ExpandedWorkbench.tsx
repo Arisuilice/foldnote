@@ -1,11 +1,15 @@
 import { type ReactNode, useEffect } from "react";
 import {
+  Blocks,
   ClipboardPaste,
   Minimize2,
   Minus,
+  Palette,
+  Play,
   Settings,
 } from "lucide-react";
 import type { ExpandedLayout } from "../types";
+import type { RegisteredToolbarButton } from "../lib/pluginRuntime";
 import { MarkdownView } from "./MarkdownView";
 import { useSplitScroll } from "../lib/useSplitScroll";
 import { useSplitSelection } from "../lib/useSplitSelection";
@@ -15,6 +19,9 @@ interface ExpandedWorkbenchProps {
   autoPaste: boolean;
   layout: ExpandedLayout;
   settingsOpen: boolean;
+  skinsOpen: boolean;
+  pluginsOpen: boolean;
+  pluginButtons: RegisteredToolbarButton[];
   archiveStrip: ReactNode;
   overlays: ReactNode;
   dock: ReactNode;
@@ -24,6 +31,9 @@ interface ExpandedWorkbenchProps {
   onChangeLayout: (layout: ExpandedLayout) => void;
   onToggleAutoPaste: () => void;
   onManualPaste: () => void;
+  onToggleSkins: () => void;
+  onTogglePlugins: () => void;
+  onRunPluginCommand: (pluginId: string, commandId: string) => void;
   onToggleSettings: () => void;
   onShrinkToCompact: () => void;
   onCollapse: () => void;
@@ -41,6 +51,9 @@ export function ExpandedWorkbench({
   autoPaste,
   layout,
   settingsOpen,
+  skinsOpen,
+  pluginsOpen,
+  pluginButtons,
   archiveStrip,
   overlays,
   dock,
@@ -50,6 +63,9 @@ export function ExpandedWorkbench({
   onChangeLayout,
   onToggleAutoPaste,
   onManualPaste,
+  onToggleSkins,
+  onTogglePlugins,
+  onRunPluginCommand,
   onToggleSettings,
   onShrinkToCompact,
   onCollapse,
@@ -71,17 +87,11 @@ export function ExpandedWorkbench({
     onStartDrag();
   };
 
-  const wrapSelection = (
-    ta: HTMLTextAreaElement,
-    before: string,
-    after: string
-  ) => {
+  const wrapSelection = (ta: HTMLTextAreaElement, before: string, after: string) => {
     const start = ta.selectionStart;
     const end = ta.selectionEnd;
     const selected = content.slice(start, end);
-    const next = `${content.slice(0, start)}${before}${selected}${after}${content.slice(
-      end
-    )}`;
+    const next = `${content.slice(0, start)}${before}${selected}${after}${content.slice(end)}`;
     onChangeContent(next);
     requestAnimationFrame(() => {
       ta.setSelectionRange(start + before.length, end + before.length);
@@ -117,21 +127,13 @@ export function ExpandedWorkbench({
   };
 
   return (
-    <div
-      className="w-full h-full p-[8px] box-border"
-    >
+    <div className="w-full h-full p-[8px] box-border">
       <div
-        className={`relative w-full h-full rounded-[14px] flex flex-col overflow-hidden ${
+        className={`fn-card-shell relative w-full h-full flex flex-col overflow-hidden ${
           flashCapture ? "fn-flash" : ""
         }`}
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          border: "1px solid var(--border-hairline)",
-          boxShadow: "var(--card-shadow)",
-          backdropFilter: "blur(24px)",
-        }}
       >
-        {/* Minimal 42px Top Header — 1:1 with Dark Expanded Mockup */}
+        {/* Minimal 42px Top Header */}
         <div
           onMouseDown={handleHeaderMouseDown}
           className="h-[42px] px-4 grid grid-cols-3 items-center shrink-0 cursor-grab active:cursor-grabbing"
@@ -149,17 +151,13 @@ export function ExpandedWorkbench({
               }
               className="h-[26px] px-2 -ml-1 rounded-full inline-flex items-center gap-2 text-[12px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
               style={{
-                color: autoPaste
-                  ? "var(--text-primary)"
-                  : "var(--text-muted)",
+                color: autoPaste ? "var(--text-primary)" : "var(--text-muted)",
               }}
             >
               <span
                 className="w-[7px] h-[7px] rounded-full"
                 style={{
-                  backgroundColor: autoPaste
-                    ? "var(--live-dot)"
-                    : "var(--idle-dot)",
+                  backgroundColor: autoPaste ? "var(--live-dot)" : "var(--idle-dot)",
                 }}
               />
               <span>{autoPaste ? "Auto" : "Manual"}</span>
@@ -187,16 +185,14 @@ export function ExpandedWorkbench({
                   onClick={() => onChangeLayout(tab.id)}
                   className="relative h-full px-1.5 inline-flex items-center text-[12.5px] font-medium transition-colors cursor-pointer"
                   style={{
-                    color: active
-                      ? "var(--text-primary)"
-                      : "var(--text-muted)",
+                    color: active ? "var(--text-primary)" : "var(--text-muted)",
                   }}
                 >
                   <span>{tab.label}</span>
                   {active && (
                     <span
                       className="absolute left-0 right-0 bottom-0 h-[1.75px]"
-                      style={{ backgroundColor: "var(--text-primary)" }}
+                      style={{ backgroundColor: "var(--accent, var(--text-primary))" }}
                     />
                   )}
                 </button>
@@ -204,8 +200,34 @@ export function ExpandedWorkbench({
             })}
           </div>
 
-          {/* Right: Settings, Shrink to Mini Card, Collapse */}
+          {/* Right: Skins, Plugins, Settings, Shrink to Mini Card, Collapse */}
           <div className="flex items-center justify-end gap-1">
+            <button
+              type="button"
+              data-popover-trigger
+              aria-expanded={skinsOpen}
+              aria-label="Skin Studio"
+              onClick={onToggleSkins}
+              title="Skin Studio / 皮肤中心"
+              className="w-[28px] h-[28px] rounded-[7px] inline-flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+              style={{ color: skinsOpen ? "var(--accent)" : "var(--text-secondary)" }}
+            >
+              <Palette size={14} strokeWidth={1.6} />
+            </button>
+
+            <button
+              type="button"
+              data-popover-trigger
+              aria-expanded={pluginsOpen}
+              aria-label="Plugin Market"
+              onClick={onTogglePlugins}
+              title="Plugin Market & Dev Studio / 插件市场"
+              className="w-[28px] h-[28px] rounded-[7px] inline-flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+              style={{ color: pluginsOpen ? "var(--accent)" : "var(--text-secondary)" }}
+            >
+              <Blocks size={14} strokeWidth={1.6} />
+            </button>
+
             <button
               type="button"
               data-popover-trigger
@@ -240,6 +262,25 @@ export function ExpandedWorkbench({
             </button>
           </div>
         </div>
+
+        {/* Optional Plugin Toolbar Strip when enabled plugins contribute toolbar buttons */}
+        {pluginButtons.length > 0 && (
+          <div className="fn-plugin-bar fn-scroll" aria-label="Plugin toolbar">
+            <span className="text-[10px] text-[var(--text-muted)] shrink-0 mr-1">Plugins</span>
+            {pluginButtons.map((item) => (
+              <button
+                key={`${item.pluginId}:${item.button.id}`}
+                type="button"
+                className="fn-small-button !min-h-[21px] !text-[10.5px]"
+                title={`${item.pluginName} · ${item.button.title}`}
+                onClick={() => onRunPluginCommand(item.pluginId, item.button.commandId)}
+              >
+                <Play size={9.5} />
+                {item.button.title}
+              </button>
+            ))}
+          </div>
+        )}
 
         {archiveStrip}
         {overlays}

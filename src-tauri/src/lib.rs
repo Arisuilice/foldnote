@@ -9,6 +9,8 @@ pub mod ipc_protocol;
 mod ipc_server;
 pub mod notebook;
 pub mod persistence;
+pub mod plugins;
+pub mod skins;
 pub mod state;
 #[cfg(windows)]
 mod tray;
@@ -58,11 +60,15 @@ pub fn run() {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             };
+            let mut next = book.store.snapshot.clone();
             if let Ok(enabled) = autostart::is_enabled() {
-                let mut next = book.store.snapshot.clone();
                 next.launch_at_startup = enabled;
-                book.store.commit(next)?;
             }
+            match skins::list_all_skins(&dir, &next.enabled_plugins) {
+                Ok(skins) => skins::sync_active_skin(&mut next, &skins),
+                Err(e) => eprintln!("Loading skins: {e}"),
+            }
+            book.store.commit(next)?;
             let store = &book.store;
             let mini = store.snapshot.mini_capsule;
             let window = window::main_window(handle)?;
@@ -94,6 +100,25 @@ pub fn run() {
             commands::set_auto_paste,
             commands::set_always_on_top,
             commands::set_theme,
+            commands::list_skins,
+            commands::set_skin,
+            commands::save_custom_skin,
+            commands::delete_custom_skin,
+            commands::import_skin_json,
+            commands::export_skin_json,
+            commands::list_installed_plugins,
+            commands::list_marketplace_plugins,
+            commands::install_marketplace_plugin,
+            commands::install_local_plugin,
+            commands::uninstall_plugin,
+            commands::set_plugin_enabled,
+            commands::reload_plugins,
+            commands::scaffold_plugin,
+            commands::get_plugin_source,
+            commands::save_plugin_source,
+            commands::get_plugin_storage,
+            commands::set_plugin_storage,
+            commands::open_data_subdir,
             commands::save_content,
             commands::paste_from_clipboard,
             commands::copy_to_clipboard,

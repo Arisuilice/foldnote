@@ -1,11 +1,19 @@
-import { Archive, BookmarkCheck, Check, Eraser, History } from "lucide-react";
+import { Archive, Blocks, BookmarkCheck, Check, Eraser, History } from "lucide-react";
 
 export type FeedbackAction = "copy" | "cut" | "archive" | "clear";
-export type Panel = "archive" | "history" | "settings" | null;
+export type Panel =
+  | "archive"
+  | "history"
+  | "settings"
+  | "skins"
+  | "plugins"
+  | "pluginActions"
+  | null;
 
 interface Props {
   content: string;
   archiveCount: number;
+  pluginCommandCount: number;
   linked: boolean;
   modified: boolean;
   expanded: boolean;
@@ -22,6 +30,7 @@ interface Props {
 export function NoteDock({
   content,
   archiveCount,
+  pluginCommandCount,
   linked,
   modified,
   expanded,
@@ -58,6 +67,21 @@ export function NoteDock({
         >
           <Archive size={14} />
           {archiveCount > 0 && <i className="fn-archive-mark" />}
+        </button>
+        <button
+          className="fn-icon relative"
+          data-popover-trigger
+          aria-label="Plugins"
+          title={
+            pluginCommandCount > 0
+              ? `插件动作 (${pluginCommandCount})`
+              : "插件市场与开发"
+          }
+          aria-expanded={panel === "pluginActions" || panel === "plugins"}
+          onClick={() => onPanel(pluginCommandCount > 0 ? "pluginActions" : "plugins")}
+        >
+          <Blocks size={13.5} />
+          {pluginCommandCount > 0 && <i className="fn-archive-mark" />}
         </button>
         <span className="fn-count fn-mono truncate" title={`${content.length} chars`}>
           {content.length} chars

@@ -30,6 +30,15 @@ pub enum ThemeMode {
     Dark,
 }
 
+impl ThemeMode {
+    pub(crate) fn builtin_skin_id(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum HistorySource {
@@ -87,6 +96,10 @@ pub struct AppStateSnapshot {
     pub launch_at_startup: bool,
     #[serde(default)]
     pub mini_capsule: bool,
+    #[serde(default)]
+    pub skin_id: String,
+    #[serde(default)]
+    pub enabled_plugins: Vec<String>,
 }
 
 fn deserialize_archives<'de, D: serde::Deserializer<'de>>(
@@ -141,6 +154,8 @@ impl Default for AppStateSnapshot {
             active_archive_id: None,
             launch_at_startup: false,
             mini_capsule: false,
+            skin_id: "dark".into(),
+            enabled_plugins: Vec::new(),
         }
     }
 }
@@ -375,6 +390,9 @@ mod tests {
         std::fs::write(&path, r##"{"content":"draft","mode":"compact","autoPaste":false,"alwaysOnTop":false,"theme":"light","history":[],"archives":[{"id":"old","content":"# 旧","preview":"旧","createdAt":42}]}"##).unwrap();
         let s = crate::persistence::Store::open(path).unwrap().snapshot;
         assert_eq!(s.content, "draft");
+        assert_eq!(s.theme, ThemeMode::Light);
+        assert_eq!(s.skin_id, "light");
+        assert!(s.enabled_plugins.is_empty());
         assert_eq!(s.archives[0].updated_at, 42);
         assert_eq!(s.archives[0].version_count, 1);
         assert!(s.archives[0].head_commit.is_none() && s.active_archive_id.is_none());
@@ -439,7 +457,8 @@ mod tests {
             serde_json::json!({
                 "content": WELCOME, "mode": "collapsed", "theme": "dark",
                 "autoPaste": true, "alwaysOnTop": true, "history": [], "archives": [],
-                "activeArchiveId": null, "launchAtStartup": false, "miniCapsule": false
+                "activeArchiveId": null, "launchAtStartup": false, "miniCapsule": false,
+                "skinId": "dark", "enabledPlugins": []
             })
         );
         assert_eq!(WindowMode::Collapsed.toggled(), WindowMode::Compact);

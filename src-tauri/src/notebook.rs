@@ -2,7 +2,10 @@ use crate::{
     archive_git::{ArchiveGitStore, Checkpoint},
     ipc_protocol::IpcCommand,
     persistence::{atomic_json, Store},
-    state::{now_ms, AppStateSnapshot, ArchiveItem, CliContentEvent, ARCHIVE_LIMIT},
+    state::{
+        now_ms, AppStateSnapshot, ArchiveItem, CliContentEvent, HistoryItem, ThemeMode, WindowMode,
+        ARCHIVE_LIMIT,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,11 +20,28 @@ struct Journal {
     before: String,
     checkpoint: Checkpoint,
 }
+
+// Preserve the archive journal fingerprint format across the 0.3 state migration.
+#[derive(Serialize)]
+#[serde(remote = "AppStateSnapshot", rename_all = "camelCase")]
+struct JournalSnapshot {
+    content: String,
+    mode: WindowMode,
+    auto_paste: bool,
+    always_on_top: bool,
+    theme: ThemeMode,
+    history: Vec<HistoryItem>,
+    archives: Vec<ArchiveItem>,
+    active_archive_id: Option<String>,
+    launch_at_startup: bool,
+    mini_capsule: bool,
+}
+
 fn fingerprint(snapshot: &AppStateSnapshot) -> Result<String, String> {
-    Ok(format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(snapshot).map_err(|e| e.to_string())?)
-    ))
+    let mut bytes = Vec::new();
+    JournalSnapshot::serialize(snapshot, &mut serde_json::Serializer::new(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
 pub struct Notebook {
@@ -372,6 +392,23 @@ mod tests {
         assert_eq!(
             book.archives.list_revisions(&id).unwrap()[0].message,
             format!("Delete archive {id}")
+        );
+    }
+
+    #[test]
+    fn archive_journal_recognizes_a_snapshot_from_before_skins() {
+        let legacy = concat!(
+            r#"{"content":"draft","mode":"compact","autoPaste":false,"alwaysOnTop":false,"theme":"light","#,
+            r#""history":[],"archives":[],"activeArchiveId":null,"launchAtStartup":false,"miniCapsule":false}"#,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        fs::write(&path, legacy).unwrap();
+        let snapshot = Store::open(path).unwrap().snapshot;
+        assert_eq!(snapshot.skin_id, "light");
+        assert_eq!(
+            fingerprint(&snapshot).unwrap(),
+            format!("{:x}", Sha256::digest(legacy))
         );
     }
 

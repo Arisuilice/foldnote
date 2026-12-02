@@ -5,12 +5,17 @@ use crate::{
     ipc_protocol::IpcCommand,
     ipc_server::Server,
     notebook::Notebook,
-    persistence,
+    persistence::{self, Store},
+    plugins::{
+        self, InstalledPlugin, MarketplacePluginEntry, PluginScaffoldRequest, PluginSourceFiles,
+    },
+    skins::{self, CustomSkinInput, SkinDefinition},
     state::{AppStateSnapshot, HistorySource, ThemeMode, WindowMode, WindowModeChangedEvent},
     tray::{AutoPasteItem, MiniCapsuleItem},
     window::{self, Placement},
 };
 use std::{
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -240,6 +245,7 @@ pub fn set_always_on_top(app: AppHandle, enabled: bool) -> Result<bool, String> 
 pub fn set_theme(app: AppHandle, theme: ThemeMode) -> Result<ThemeMode, String> {
     let snapshot = edit(&app, |s| {
         s.theme = theme;
+        s.skin_id = theme.builtin_skin_id().into();
         Ok(())
     })?;
     emit_state(&app, &snapshot)?;
@@ -464,8 +470,10 @@ pub fn set_mini_capsule(app: AppHandle, enabled: bool) -> Result<bool, String> {
 pub struct RuntimeInfoSummary {
     ipc_port: Option<u16>,
     ipc_active: bool,
-    data_dir: std::path::PathBuf,
-    archive_repo_dir: std::path::PathBuf,
+    data_dir: PathBuf,
+    archive_repo_dir: PathBuf,
+    skins_dir: PathBuf,
+    plugins_dir: PathBuf,
     git_backend: &'static str,
 }
 #[tauri::command]
@@ -479,8 +487,247 @@ pub fn get_runtime_info(app: AppHandle) -> Result<RuntimeInfoSummary, String> {
         ipc_active: ipc_port.is_some(),
         data_dir: persistence::data_dir().map_err(|e| e.to_string())?,
         archive_repo_dir: persistence::archive_repo_dir().map_err(|e| e.to_string())?,
+        skins_dir: persistence::skins_dir().map_err(|e| e.to_string())?,
+        plugins_dir: persistence::plugins_dir().map_err(|e| e.to_string())?,
         git_backend: with_session(&app, |s| Ok(s.book.archives.backend_kind()))?,
     })
+}
+
+struct CatalogUpdate<T> {
+    result: T,
+    snapshot: AppStateSnapshot,
+    plugins: Vec<InstalledPlugin>,
+}
+
+fn update_catalog<T>(
+    app: &AppHandle,
+    plugins_changed: bool,
+    change: impl FnOnce(&Path, &mut Store) -> Result<T, String>,
+) -> Result<CatalogUpdate<T>, String> {
+    let dir = persistence::data_dir().map_err(|e| e.to_string())?;
+    let (update, skins, state_changed) = with_session(app, |s| {
+        let store = &mut s.book.store;
+        let previous = store.snapshot.clone();
+        let result = change(&dir, store)?;
+        let mut snapshot = store.snapshot.clone();
+        let skins = skins::list_all_skins(&dir, &snapshot.enabled_plugins)?;
+        skins::sync_active_skin(&mut snapshot, &skins);
+        store.commit(snapshot.clone())?;
+        let state_changed = snapshot != previous;
+        let plugins = if plugins_changed {
+            plugins::list_installed_plugins(&dir, &snapshot.enabled_plugins)?
+        } else {
+            Vec::new()
+        };
+        Ok((
+            CatalogUpdate {
+                result,
+                snapshot,
+                plugins,
+            },
+            skins,
+            state_changed,
+        ))
+    })?;
+    if state_changed {
+        emit_state(app, &update.snapshot)?;
+    }
+    app.emit("skins-updated", &skins)
+        .map_err(|e| e.to_string())?;
+    if plugins_changed {
+        app.emit("plugins-updated", &update.plugins)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(update)
+}
+
+#[tauri::command]
+pub fn list_skins(app: AppHandle) -> Result<Vec<SkinDefinition>, String> {
+    let dir = persistence::data_dir().map_err(|e| e.to_string())?;
+    with_session(&app, |s| {
+        skins::list_all_skins(&dir, &s.book.store.snapshot.enabled_plugins)
+    })
+}
+
+#[tauri::command]
+pub fn set_skin(app: AppHandle, skin_id: String) -> Result<AppStateSnapshot, String> {
+    let dir = persistence::data_dir().map_err(|e| e.to_string())?;
+    let snapshot = edit(&app, |s| {
+        let skins = skins::list_all_skins(&dir, &s.enabled_plugins)?;
+        let skin = skins
+            .iter()
+            .find(|skin| skin.id == skin_id)
+            .ok_or_else(|| format!("Skin '{skin_id}' not found"))?;
+        s.skin_id = skin.id.clone();
+        s.theme = skin.base;
+        Ok(())
+    })?;
+    emit_state(&app, &snapshot)?;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn save_custom_skin(app: AppHandle, skin: CustomSkinInput) -> Result<SkinDefinition, String> {
+    Ok(update_catalog(&app, false, |dir, _| skins::save_custom_skin(dir, skin))?.result)
+}
+
+#[tauri::command]
+pub fn delete_custom_skin(app: AppHandle, skin_id: String) -> Result<AppStateSnapshot, String> {
+    let update = update_catalog(&app, false, |dir, store| {
+        skins::delete_custom_skin(dir, &skin_id)?;
+        if store.snapshot.skin_id == skin_id {
+            let mut next = store.snapshot.clone();
+            next.skin_id = next.theme.builtin_skin_id().into();
+            store.commit(next)?;
+        }
+        Ok(())
+    })?;
+    Ok(update.snapshot)
+}
+
+#[tauri::command]
+pub fn import_skin_json(app: AppHandle, json: String) -> Result<SkinDefinition, String> {
+    Ok(update_catalog(&app, false, |dir, _| skins::import_skin_json(dir, &json))?.result)
+}
+
+#[tauri::command]
+pub fn export_skin_json(app: AppHandle, skin_id: String) -> Result<String, String> {
+    let dir = persistence::data_dir().map_err(|e| e.to_string())?;
+    with_session(&app, |s| {
+        skins::export_skin_json(&dir, &s.book.store.snapshot.enabled_plugins, &skin_id)
+    })
+}
+
+#[tauri::command]
+pub fn list_installed_plugins(app: AppHandle) -> Result<Vec<InstalledPlugin>, String> {
+    let dir = persistence::data_dir().map_err(|e| e.to_string())?;
+    with_session(&app, |s| {
+        plugins::list_installed_plugins(&dir, &s.book.store.snapshot.enabled_plugins)
+    })
+}
+
+#[tauri::command]
+pub fn list_marketplace_plugins(
+    app: AppHandle,
+    query: Option<String>,
+    category: Option<String>,
+) -> Result<Vec<MarketplacePluginEntry>, String> {
+    let dir = persistence::data_dir().map_err(|e| e.to_string())?;
+    with_session(&app, |_| {
+        plugins::list_marketplace_plugins(&dir, query.as_deref(), category.as_deref())
+    })
+}
+
+fn install_plugin(
+    app: &AppHandle,
+    enable: bool,
+    install: impl FnOnce(&Path) -> Result<InstalledPlugin, String>,
+) -> Result<InstalledPlugin, String> {
+    Ok(update_catalog(app, true, |dir, store| {
+        let mut plugin = install(dir)?;
+        if enable {
+            plugins::set_plugin_enabled(dir, store, &plugin.manifest.id, true)?;
+        }
+        plugin.enabled = store.snapshot.enabled_plugins.contains(&plugin.manifest.id);
+        Ok(plugin)
+    })?
+    .result)
+}
+
+#[tauri::command]
+pub fn install_marketplace_plugin(
+    app: AppHandle,
+    plugin_id: String,
+) -> Result<InstalledPlugin, String> {
+    install_plugin(&app, true, |dir| {
+        plugins::install_marketplace_plugin(dir, &plugin_id)
+    })
+}
+
+#[tauri::command]
+pub fn install_local_plugin(
+    app: AppHandle,
+    source_dir: PathBuf,
+) -> Result<InstalledPlugin, String> {
+    install_plugin(&app, false, |dir| {
+        plugins::install_local_plugin(dir, &source_dir)
+    })
+}
+
+#[tauri::command]
+pub fn uninstall_plugin(app: AppHandle, plugin_id: String) -> Result<AppStateSnapshot, String> {
+    Ok(update_catalog(&app, true, |dir, store| {
+        plugins::uninstall_plugin(dir, store, &plugin_id)
+    })?
+    .snapshot)
+}
+
+#[tauri::command]
+pub fn set_plugin_enabled(
+    app: AppHandle,
+    plugin_id: String,
+    enabled: bool,
+) -> Result<AppStateSnapshot, String> {
+    Ok(update_catalog(&app, true, |dir, store| {
+        plugins::set_plugin_enabled(dir, store, &plugin_id, enabled)
+    })?
+    .snapshot)
+}
+
+#[tauri::command]
+pub fn reload_plugins(app: AppHandle) -> Result<Vec<InstalledPlugin>, String> {
+    Ok(update_catalog(&app, true, |_, _| Ok(()))?.plugins)
+}
+
+#[tauri::command]
+pub fn scaffold_plugin(
+    app: AppHandle,
+    request: PluginScaffoldRequest,
+) -> Result<InstalledPlugin, String> {
+    install_plugin(&app, true, |dir| plugins::scaffold_plugin(dir, request))
+}
+
+#[tauri::command]
+pub fn get_plugin_source(app: AppHandle, plugin_id: String) -> Result<PluginSourceFiles, String> {
+    let dir = persistence::data_dir().map_err(|e| e.to_string())?;
+    with_session(&app, |_| plugins::get_plugin_source(&dir, &plugin_id))
+}
+
+#[tauri::command]
+pub fn save_plugin_source(
+    app: AppHandle,
+    plugin_id: String,
+    files: PluginSourceFiles,
+) -> Result<InstalledPlugin, String> {
+    Ok(update_catalog(&app, true, |dir, store| {
+        let mut plugin = plugins::save_plugin_source(dir, &plugin_id, files)?;
+        plugin.enabled = store.snapshot.enabled_plugins.contains(&plugin_id);
+        Ok(plugin)
+    })?
+    .result)
+}
+
+#[tauri::command]
+pub fn get_plugin_storage(app: AppHandle, plugin_id: String) -> Result<serde_json::Value, String> {
+    let dir = persistence::data_dir().map_err(|e| e.to_string())?;
+    with_session(&app, |_| plugins::get_plugin_storage(&dir, &plugin_id))
+}
+
+#[tauri::command]
+pub fn set_plugin_storage(
+    app: AppHandle,
+    plugin_id: String,
+    data: serde_json::Value,
+) -> Result<(), String> {
+    let dir = persistence::data_dir().map_err(|e| e.to_string())?;
+    with_session(&app, |_| {
+        plugins::set_plugin_storage(&dir, &plugin_id, &data)
+    })
+}
+
+#[tauri::command]
+pub fn open_data_subdir(kind: String) -> Result<String, String> {
+    plugins::open_data_subdir(&kind)
 }
 
 pub(crate) fn execute_ipc(

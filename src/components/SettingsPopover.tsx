@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
-import { Copy, Moon, Sun, X } from "lucide-react";
+import { Blocks, ChevronRight, Copy, Palette, X } from "lucide-react";
 import { copyPlainText, getRuntimeInfo } from "../lib/ipc";
-import type { RuntimeInfoSummary, ThemeMode } from "../types";
+import type { RuntimeInfoSummary, SkinDefinition } from "../types";
 
 interface Props {
-  theme: ThemeMode;
+  skins: SkinDefinition[];
+  activeSkinId: string;
+  activePluginCount: number;
   miniCapsule: boolean;
   launchAtStartup: boolean;
-  onTheme: (theme: ThemeMode) => void;
+  onSelectSkin: (skinId: string) => void;
+  onOpenSkinStudio: () => void;
+  onOpenPluginHub: () => void;
   onMiniCapsule: (enabled: boolean) => void;
   onLaunchAtStartup: (enabled: boolean) => void;
   onToast: (message: string) => void;
@@ -38,7 +42,10 @@ function SwitchRow({
       onClick={() => onChange(!checked)}
     >
       <span>
-        {title} <span lang="zh-CN" className="ml-1 text-[10px] text-[var(--text-secondary)]">{chineseTitle}</span>
+        {title}{" "}
+        <span lang="zh-CN" className="ml-1 text-[10px] text-[var(--text-secondary)]">
+          {chineseTitle}
+        </span>
         <small lang="zh-CN">{subtitle}</small>
       </span>
       <span className="fn-switch" aria-hidden="true">
@@ -49,10 +56,14 @@ function SwitchRow({
 }
 
 export function SettingsPopover({
-  theme,
+  skins,
+  activeSkinId,
+  activePluginCount,
   miniCapsule,
   launchAtStartup,
-  onTheme,
+  onSelectSkin,
+  onOpenSkinStudio,
+  onOpenPluginHub,
   onMiniCapsule,
   onLaunchAtStartup,
   onToast,
@@ -60,6 +71,7 @@ export function SettingsPopover({
 }: Props) {
   const [info, setInfo] = useState<RuntimeInfoSummary | null>(null);
   const [failed, setFailed] = useState(false);
+
   useEffect(() => {
     let active = true;
     getRuntimeInfo().then(
@@ -74,6 +86,7 @@ export function SettingsPopover({
       active = false;
     };
   }, []);
+
   async function copyCommand() {
     try {
       await copyPlainText("foldnote-cli write --stdin --archive --open compact");
@@ -82,10 +95,13 @@ export function SettingsPopover({
       onToast("Could not copy CLI command");
     }
   }
+
+  const activeSkin = skins.find((s) => s.id === activeSkinId) ?? skins[0];
+
   return (
     <section
       aria-label="Settings"
-      className="fn-popover fn-settings absolute top-[46px] right-[12px] z-30 w-[268px] fn-scroll"
+      className="fn-popover fn-settings absolute top-[46px] right-[12px] z-30 w-[282px] fn-scroll"
     >
       <header className="fn-popover-header">
         <h2>Settings</h2>
@@ -93,22 +109,71 @@ export function SettingsPopover({
           <X size={13} />
         </button>
       </header>
-      <div className="fn-settings-row">
-        <span>
-          Theme<small lang="zh-CN">外观主题</small>
-        </span>
-        <div className="fn-segments" role="group" aria-label="Theme">
-          {(["dark", "light"] as const).map((value) => {
-            const Icon = value === "dark" ? Moon : Sun;
-            return (
-              <button key={value} aria-pressed={theme === value} onClick={() => onTheme(value)}>
-                <Icon size={12} />
-                {value === "dark" ? "Dark" : "Light"}
-              </button>
-            );
-          })}
+
+      {/* Quick Skin Swatches + Studio */}
+      <div className="px-3 py-2.5 space-y-2 border-b border-[var(--border-hairline)]">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[12px] font-medium">
+              Skin{" "}
+              <span lang="zh-CN" className="ml-1 text-[10px] text-[var(--text-secondary)]">
+                皮肤主题
+              </span>
+            </div>
+            <div className="text-[10px] text-[var(--text-muted)]">
+              {activeSkin ? activeSkin.name : activeSkinId}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="fn-small-button"
+            onClick={onOpenSkinStudio}
+          >
+            <Palette size={11} />
+            Skin Studio
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+          {skins.slice(0, 10).map((skin) => (
+            <button
+              key={skin.id}
+              type="button"
+              className="fn-skin-swatch"
+              data-active={skin.id === activeSkinId}
+              title={`${skin.name} · ${skin.description}`}
+              aria-label={`Use ${skin.name} skin`}
+              style={{ backgroundColor: skin.tokens.bgSolid }}
+              onClick={() => onSelectSkin(skin.id)}
+            >
+              <span
+                className="w-[7px] h-[7px] rounded-full"
+                style={{ backgroundColor: skin.tokens.accent }}
+              />
+            </button>
+          ))}
         </div>
       </div>
+
+      {/* Plugin Market & Dev Studio Entry */}
+      <button
+        type="button"
+        className="fn-settings-row w-full text-left hover:bg-[var(--bg-subtle)] cursor-pointer"
+        onClick={onOpenPluginHub}
+      >
+        <span className="flex items-center gap-2">
+          <Blocks size={14} style={{ color: "var(--accent)" }} />
+          <span>
+            Plugin Market{" "}
+            <span lang="zh-CN" className="ml-1 text-[10px] text-[var(--text-secondary)]">
+              插件市场与开发
+            </span>
+            <small>{activePluginCount} active plugin(s)</small>
+          </span>
+        </span>
+        <ChevronRight size={13} className="text-[var(--text-muted)]" />
+      </button>
+
       <SwitchRow
         title="Mini Capsule"
         chineseTitle="小胶囊模式"

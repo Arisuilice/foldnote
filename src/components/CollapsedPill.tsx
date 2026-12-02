@@ -82,7 +82,7 @@ export function CollapsedPill({
           backgroundColor: "var(--bg-surface)",
           border: "1px solid var(--border-hairline)",
           boxShadow: "var(--pill-shadow)",
-          backdropFilter: "blur(20px)",
+          backdropFilter: "blur(var(--card-blur, 20px))",
         }}
       >
         {miniCapsule ? <>

@@ -1,0 +1,402 @@
+[
+  {
+    "featured": true,
+    "downloads": 0,
+    "rating": 0,
+    "official": true,
+    "updatedAt": 1733000000000,
+    "manifest": {
+      "id": "markdown-toc",
+      "name": "Markdown TOC",
+      "version": "1.1.0",
+      "description": "自动解析当前笔记标题结构，一键生成或更新目录区块。",
+      "author": "FoldNote Official",
+      "category": "markdown",
+      "entry": "index.js",
+      "style": null,
+      "permissions": [
+        "note:read",
+        "note:write",
+        "ui:toolbar"
+      ],
+      "contributes": {
+        "commands": [
+          {
+            "id": "insert-toc",
+            "title": "Generate / Update TOC",
+            "description": "扫描标题并在顶部生成目录",
+            "icon": "list-tree"
+          }
+        ],
+        "toolbarButtons": [
+          {
+            "id": "toc-btn",
+            "commandId": "insert-toc",
+            "title": "TOC",
+            "icon": "list-tree"
+          }
+        ],
+        "skins": []
+      },
+      "minAppVersion": "0.3.0",
+      "homepage": "https://github.com/Arisuilice/foldnote",
+      "tags": [
+        "markdown",
+        "toc",
+        "outline"
+      ]
+    },
+    "installed": false,
+    "installedVersion": null,
+    "updateAvailable": false
+  },
+  {
+    "featured": true,
+    "downloads": 0,
+    "rating": 0,
+    "official": true,
+    "updatedAt": 1733000000000,
+    "manifest": {
+      "id": "word-stats",
+      "name": "Word & Reading Stats",
+      "version": "1.2.0",
+      "description": "统计中文字数、英文词数、代码块、任务进度与预计阅读时长。",
+      "author": "FoldNote Official",
+      "category": "productivity",
+      "entry": "index.js",
+      "style": null,
+      "permissions": [
+        "note:read",
+        "ui:panel",
+        "ui:toolbar"
+      ],
+      "contributes": {
+        "commands": [
+          {
+            "id": "analyze-note",
+            "title": "Analyze Note Stats",
+            "description": "查看当前笔记详细字数与阅读指标",
+            "icon": "bar-chart"
+          }
+        ],
+        "toolbarButtons": [
+          {
+            "id": "stats-btn",
+            "commandId": "analyze-note",
+            "title": "Stats",
+            "icon": "bar-chart"
+          }
+        ],
+        "skins": []
+      },
+      "minAppVersion": "0.3.0",
+      "homepage": "https://github.com/Arisuilice/foldnote",
+      "tags": [
+        "stats",
+        "words",
+        "analytics"
+      ]
+    },
+    "installed": false,
+    "installedVersion": null,
+    "updateAvailable": false
+  },
+  {
+    "featured": true,
+    "downloads": 0,
+    "rating": 0,
+    "official": true,
+    "updatedAt": 1733000000000,
+    "manifest": {
+      "id": "task-organizer",
+      "name": "Task Organizer",
+      "version": "1.0.2",
+      "description": "一键整理 GFM 待办清单：未完成置顶、提取待办或批量重置勾选。",
+      "author": "FoldNote Official",
+      "category": "productivity",
+      "entry": "index.js",
+      "style": null,
+      "permissions": [
+        "note:read",
+        "note:write",
+        "ui:panel",
+        "ui:toolbar"
+      ],
+      "contributes": {
+        "commands": [
+          {
+            "id": "sort-tasks",
+            "title": "Sort Tasks (Open First)",
+            "description": "将已完成任务移至列表底部"
+          },
+          {
+            "id": "extract-open",
+            "title": "Extract Open Tasks",
+            "description": "汇总所有未完成待办事项"
+          },
+          {
+            "id": "reset-tasks",
+            "title": "Uncheck All Tasks",
+            "description": "重置所有复选框为未完成"
+          }
+        ],
+        "toolbarButtons": [
+          {
+            "id": "sort-tasks-btn",
+            "commandId": "sort-tasks",
+            "title": "Sort Tasks",
+            "icon": "check-square"
+          }
+        ],
+        "skins": []
+      },
+      "minAppVersion": "0.3.0",
+      "homepage": "https://github.com/Arisuilice/foldnote",
+      "tags": [
+        "tasks",
+        "todo",
+        "gfm"
+      ]
+    },
+    "installed": false,
+    "installedVersion": null,
+    "updateAvailable": false
+  },
+  {
+    "featured": true,
+    "downloads": 0,
+    "rating": 0,
+    "official": true,
+    "updatedAt": 1733000000000,
+    "manifest": {
+      "id": "json-formatter",
+      "name": "JSON & Code Beautifier",
+      "version": "1.0.0",
+      "description": "美化纯 JSON 文本或 Markdown 内嵌的 JSON 代码块。",
+      "author": "FoldNote Official",
+      "category": "developer",
+      "entry": "index.js",
+      "style": null,
+      "permissions": [
+        "note:read",
+        "note:write",
+        "ui:toolbar"
+      ],
+      "contributes": {
+        "commands": [
+          {
+            "id": "format-json",
+            "title": "Format JSON",
+            "description": "格式化 JSON 文本或 JSON 代码块"
+          }
+        ],
+        "toolbarButtons": [
+          {
+            "id": "json-btn",
+            "commandId": "format-json",
+            "title": "JSON",
+            "icon": "braces"
+          }
+        ],
+        "skins": []
+      },
+      "minAppVersion": "0.3.0",
+      "homepage": "https://github.com/Arisuilice/foldnote",
+      "tags": [
+        "json",
+        "code",
+        "formatter"
+      ]
+    },
+    "installed": false,
+    "installedVersion": null,
+    "updateAvailable": false
+  },
+  {
+    "featured": false,
+    "downloads": 0,
+    "rating": 0,
+    "official": true,
+    "updatedAt": 1733000000000,
+    "manifest": {
+      "id": "daily-templates",
+      "name": "Daily Note Templates",
+      "version": "1.0.0",
+      "description": "快速插入日报模板、会议纪要框架或当前时间戳。",
+      "author": "FoldNote Official",
+      "category": "editor",
+      "entry": "index.js",
+      "style": null,
+      "permissions": [
+        "note:read",
+        "note:write"
+      ],
+      "contributes": {
+        "commands": [
+          {
+            "id": "insert-standup",
+            "title": "Insert Daily Standup",
+            "description": "插入每日站会模板"
+          },
+          {
+            "id": "insert-meeting",
+            "title": "Insert Meeting Notes",
+            "description": "插入结构化会议纪要模板"
+          },
+          {
+            "id": "append-timestamp",
+            "title": "Append Timestamp",
+            "description": "在末尾追加当前时间"
+          }
+        ],
+        "toolbarButtons": [],
+        "skins": []
+      },
+      "minAppVersion": "0.3.0",
+      "homepage": "https://github.com/Arisuilice/foldnote",
+      "tags": [
+        "template",
+        "daily",
+        "meeting"
+      ]
+    },
+    "installed": false,
+    "installedVersion": null,
+    "updateAvailable": false
+  },
+  {
+    "featured": false,
+    "downloads": 0,
+    "rating": 0,
+    "official": true,
+    "updatedAt": 1733000000000,
+    "manifest": {
+      "id": "table-align",
+      "name": "GFM Table Formatter",
+      "version": "1.0.0",
+      "description": "插入标准 Markdown 表格并自动对齐现有表格列宽。",
+      "author": "FoldNote Official",
+      "category": "markdown",
+      "entry": "index.js",
+      "style": null,
+      "permissions": [
+        "note:read",
+        "note:write"
+      ],
+      "contributes": {
+        "commands": [
+          {
+            "id": "insert-table",
+            "title": "Insert 3-Column Table",
+            "description": "追加一个三列 GFM 表格"
+          },
+          {
+            "id": "align-tables",
+            "title": "Align Markdown Tables",
+            "description": "对齐当前笔记中的表格列"
+          }
+        ],
+        "toolbarButtons": [],
+        "skins": []
+      },
+      "minAppVersion": "0.3.0",
+      "homepage": "https://github.com/Arisuilice/foldnote",
+      "tags": [
+        "table",
+        "markdown",
+        "format"
+      ]
+    },
+    "installed": false,
+    "installedVersion": null,
+    "updateAvailable": false
+  },
+  {
+    "featured": true,
+    "downloads": 0,
+    "rating": 0,
+    "official": true,
+    "updatedAt": 1733000000000,
+    "manifest": {
+      "id": "skin-cyberpunk",
+      "name": "Cyberpunk Neon Skin",
+      "version": "1.0.0",
+      "description": "主题插件示例：为 FoldNote 注入赛博朋克霓虹皮肤与微光排版。",
+      "author": "FoldNote Official",
+      "category": "theme",
+      "entry": "index.js",
+      "style": null,
+      "permissions": [
+        "theme:register",
+        "ui:panel"
+      ],
+      "contributes": {
+        "commands": [
+          {
+            "id": "run",
+            "title": "Preview Plugin Skin",
+            "description": "Show sample Markdown for the active skin."
+          }
+        ],
+        "toolbarButtons": [],
+        "skins": [
+          {
+            "id": "plugin-cyberpunk-neon",
+            "name": "Cyberpunk Neon",
+            "description": "赛博霓虹 · 深紫暗夜与电光洋红/赛博青发光边框",
+            "author": "FoldNote Official",
+            "base": "dark",
+            "builtin": false,
+            "source": "plugin:skin-cyberpunk",
+            "createdAt": 1733000000000,
+            "updatedAt": 1733000000000,
+            "tokens": {
+              "bgSurface": "rgba(13, 11, 26, 0.95)",
+              "bgSolid": "#0d0b1a",
+              "bgSubtle": "#16122c",
+              "bgHover": "rgba(0, 240, 255, 0.09)",
+              "bgActive": "rgba(255, 46, 151, 0.18)",
+              "borderHairline": "#2b214d",
+              "borderStrong": "#48357d",
+              "textPrimary": "#f3f0ff",
+              "textSecondary": "#b2a8d6",
+              "textMuted": "#74699e",
+              "accent": "#00f0ff",
+              "btnPrimaryBg": "#ff2e97",
+              "btnPrimaryText": "#ffffff",
+              "btnPrimaryHover": "#ff4ca6",
+              "liveDot": "#00f0ff",
+              "idleDot": "#5a4e82",
+              "diffAddBg": "#0f2b2e",
+              "diffAddText": "#5ef2dc",
+              "diffDelBg": "#331429",
+              "diffDelText": "#ff88bd",
+              "checkboxBorder": "#6a59a8",
+              "checkboxCheckedBg": "#00f0ff",
+              "checkboxCheckedBorder": "#00f0ff",
+              "checkboxCheckedTick": "#0d0b1a",
+              "cardShadow": "0 0 0 1px rgba(0, 240, 255, 0.2), 0 12px 32px rgba(5, 3, 16, 0.72)",
+              "pillShadow": "0 0 0 1px rgba(255, 46, 151, 0.3), 0 6px 18px rgba(5, 3, 16, 0.6)",
+              "cardRadius": "12px",
+              "fontFamily": "\"Inter\", \"Segoe UI Variable Text\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei UI\", system-ui, sans-serif",
+              "monoFontFamily": "\"JetBrains Mono\", \"Cascadia Code\", \"SFMono-Regular\", Consolas, monospace",
+              "backdropBlur": "26px"
+            },
+            "customCss": ".md-prose h1 { text-shadow: 0 0 18px rgba(0, 240, 255, 0.22); }"
+          }
+        ]
+      },
+      "minAppVersion": "0.3.0",
+      "homepage": "https://github.com/Arisuilice/foldnote",
+      "tags": [
+        "skin",
+        "theme",
+        "cyberpunk",
+        "neon"
+      ]
+    },
+    "installed": false,
+    "installedVersion": null,
+    "updateAvailable": false
+  }
+]

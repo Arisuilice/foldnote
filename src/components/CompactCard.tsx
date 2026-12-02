@@ -4,6 +4,7 @@ import {
   Eye,
   Maximize2,
   Minus,
+  Palette,
   Pencil,
   Pin,
   Settings,
@@ -17,6 +18,7 @@ interface CompactCardProps {
   alwaysOnTop: boolean;
   subMode: "preview" | "edit";
   settingsOpen: boolean;
+  skinsOpen: boolean;
   archiveStrip: ReactNode;
   overlays: ReactNode;
   dock: ReactNode;
@@ -27,6 +29,7 @@ interface CompactCardProps {
   onManualPaste: () => void;
   onToggleSubMode: () => void;
   onEnterEdit: () => void;
+  onToggleSkins: () => void;
   onToggleSettings: () => void;
   onToggleAlwaysOnTop: () => void;
   onExpand: () => void;
@@ -40,6 +43,7 @@ export function CompactCard({
   alwaysOnTop,
   subMode,
   settingsOpen,
+  skinsOpen,
   archiveStrip,
   overlays,
   dock,
@@ -50,6 +54,7 @@ export function CompactCard({
   onManualPaste,
   onToggleSubMode,
   onEnterEdit,
+  onToggleSkins,
   onToggleSettings,
   onToggleAlwaysOnTop,
   onExpand,
@@ -86,19 +91,11 @@ export function CompactCard({
   };
 
   return (
-    <div
-      className="w-full h-full p-[8px] box-border"
-    >
+    <div className="w-full h-full p-[8px] box-border">
       <div
-        className={`relative w-full h-full rounded-[14px] flex flex-col overflow-hidden ${
+        className={`fn-card-shell relative w-full h-full flex flex-col overflow-hidden ${
           flashCapture ? "fn-flash" : ""
         }`}
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          border: "1px solid var(--border-hairline)",
-          boxShadow: "var(--card-shadow)",
-          backdropFilter: "blur(24px)",
-        }}
       >
         {/* Minimal 38px Header */}
         <div
@@ -118,17 +115,13 @@ export function CompactCard({
               }
               className="h-[24px] px-2 rounded-full inline-flex items-center gap-1.5 text-[11.5px] font-medium transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
               style={{
-                color: autoPaste
-                  ? "var(--text-primary)"
-                  : "var(--text-muted)",
+                color: autoPaste ? "var(--text-primary)" : "var(--text-muted)",
               }}
             >
               <span
                 className="w-[7px] h-[7px] rounded-full transition-colors"
                 style={{
-                  backgroundColor: autoPaste
-                    ? "var(--live-dot)"
-                    : "var(--idle-dot)",
+                  backgroundColor: autoPaste ? "var(--live-dot)" : "var(--idle-dot)",
                 }}
               />
               <span>{autoPaste ? "Auto" : "Manual"}</span>
@@ -145,24 +138,16 @@ export function CompactCard({
             </button>
           </div>
 
-          {/* Right: Preview/Edit, Pin, Settings, Expand, Collapse */}
+          {/* Right: Preview/Edit, Pin, Skins, Settings, Expand, Collapse */}
           <div className="flex items-center gap-0.5">
             <button
               type="button"
               onClick={onToggleSubMode}
-              title={
-                subMode === "preview"
-                  ? "切换到原地编辑"
-                  : "切换到 Markdown 渲染预览"
-              }
+              title={subMode === "preview" ? "切换到原地编辑" : "切换到 Markdown 渲染预览"}
               className="w-[26px] h-[26px] rounded-[7px] inline-flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
               style={{
-                color:
-                  subMode === "edit"
-                    ? "var(--text-primary)"
-                    : "var(--text-secondary)",
-                backgroundColor:
-                  subMode === "edit" ? "var(--bg-active)" : "transparent",
+                color: subMode === "edit" ? "var(--text-primary)" : "var(--text-secondary)",
+                backgroundColor: subMode === "edit" ? "var(--bg-active)" : "transparent",
               }}
             >
               {subMode === "preview" ? (
@@ -178,9 +163,7 @@ export function CompactCard({
               title={alwaysOnTop ? "取消窗口置顶" : "窗口置顶"}
               className="w-[26px] h-[26px] rounded-[7px] inline-flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
               style={{
-                color: alwaysOnTop
-                  ? "var(--text-primary)"
-                  : "var(--text-muted)",
+                color: alwaysOnTop ? "var(--text-primary)" : "var(--text-muted)",
               }}
             >
               <Pin
@@ -188,6 +171,19 @@ export function CompactCard({
                 strokeWidth={1.6}
                 className={alwaysOnTop ? "rotate-0" : "opacity-55"}
               />
+            </button>
+
+            <button
+              type="button"
+              data-popover-trigger
+              aria-expanded={skinsOpen}
+              aria-label="Skin Studio"
+              onClick={onToggleSkins}
+              title="Skin Studio / 皮肤中心"
+              className="w-[26px] h-[26px] rounded-[7px] inline-flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+              style={{ color: skinsOpen ? "var(--accent)" : "var(--text-secondary)" }}
+            >
+              <Palette size={13.5} strokeWidth={1.6} />
             </button>
 
             <button

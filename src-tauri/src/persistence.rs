@@ -25,6 +25,31 @@ pub fn archive_repo_dir() -> io::Result<PathBuf> {
 pub fn runtime_info_path() -> io::Result<PathBuf> {
     Ok(data_dir()?.join("runtime.json"))
 }
+pub fn skins_dir() -> io::Result<PathBuf> {
+    Ok(data_dir()?.join("skins"))
+}
+pub fn plugins_dir() -> io::Result<PathBuf> {
+    Ok(data_dir()?.join("plugins"))
+}
+pub fn plugin_storage_dir() -> io::Result<PathBuf> {
+    Ok(data_dir()?.join("plugin-storage"))
+}
+
+pub(crate) fn is_windows_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_lowercase();
+    matches!(
+        stem.as_str(),
+        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$"
+    ) || ["com", "lpt"].into_iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    })
+}
 
 pub struct Store {
     path: PathBuf,
@@ -47,6 +72,9 @@ impl Store {
             }
             Err(e) => return Err(e),
         };
+        if snapshot.skin_id.is_empty() {
+            snapshot.skin_id = snapshot.theme.builtin_skin_id().into();
+        }
         snapshot.history.truncate(HISTORY_LIMIT);
         snapshot.archives.truncate(ARCHIVE_LIMIT);
         Ok(Self { path, snapshot })
@@ -107,6 +135,8 @@ mod tests {
         next.content = "multiline\r\nmarkdown".into();
         next.mode = WindowMode::Expanded;
         next.theme = ThemeMode::Light;
+        next.skin_id = "light".into();
+        next.enabled_plugins.push("word-stats".into());
         next.auto_paste = false;
         next.always_on_top = false;
         store.commit(next.clone()).unwrap();
